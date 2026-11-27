@@ -901,4 +901,147 @@ p.subtitle {
   color: var(--accent-neon);
 }
 
+/* ========================================
+   NUEVO PLAN — ERGONOMÍA MOBILE-FIRST (375x812)
+   ======================================== */
+#view-create {
+  overflow: hidden;
+  padding-top: max(18px, env(safe-area-inset-top));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+.create-scroll-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-bottom: 6px;
+}
+
+.create-sticky-footer {
+  flex-shrink: 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--bg-dark);
+}
+
+.create-field-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-gray);
+  display: block;
+  margin-bottom: 6px;
+  letter-spacing: 0.2px;
+}
+
+/* 1. Fila horizontal de 4 Vibes compactos */
+.vibe-pills-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.vibe-pills-row::-webkit-scrollbar {
+  display: none;
+}
+
+.vibe-pill-chip {
+  flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 14px;
+  background: var(--card-dark);
+  border: 1.5px solid var(--card-border);
+  color: var(--text-white);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.vibe-pill-chip.selected {
+  border-color: var(--accent-neon);
+  background: rgba(204, 255, 0, 0.12);
+  color: var(--accent-neon);
+  box-shadow: 0 0 14px rgba(204, 255, 0, 0.15);
+}
+
+/* 2. Selector rápido "¿Cuándo?" */
+.when-pills-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.when-pill-chip {
+  padding: 9px 6px;
+  border-radius: 12px;
+  background: var(--card-dark);
+  border: 1.5px solid var(--card-border);
+  color: var(--text-gray);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.when-pill-chip.selected {
+  border-color: var(--accent-neon);
+  background: rgba(204, 255, 0, 0.12);
+  color: var(--accent-neon);
+}
+
+/* 3. Barra colapsada de Alias */
+.alias-compact-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--card-dark);
+  border: 1px solid var(--card-border);
+  border-radius: 16px;
+  padding: 10px 14px;
+}
+
+.alias-toggle-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--accent-neon);
+  border-radius: 10px;
+  padding: 5px 10px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* 4. Punto de Encuentro legible + acción única */
+.location-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--accent-neon);
+  background: rgba(204, 255, 0, 0.12);
+  padding: 3px 8px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.location-status-badge.warn {
+  color: #ff9b9b;
+  background: rgba(255, 107, 107, 0.14);
+}
+
+
 

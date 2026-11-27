@@ -220,3 +220,82 @@ export function saveRecentPlace(place: PlaceSearchResult): PlaceSearchResult[] {
     return [];
   }
 }
+
+const reverseCache = new Map<string, string>();
+
+/**
+ * Convierte coordenadas en un nombre corto legible (ej. "Av. Balboa, Bella Vista")
+ * con caché en memoria para evitar llamadas repetidas.
+ */
+export async function reverseGeocode(
+  lat: number,
+  lng: number,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const cached = reverseCache.get(key);
+  if (cached) return cached;
+
+  // Intento 1: Photon reverse
+  try {
+    const res = await fetch(
+      `https://photon.komoot.io/reverse?lat=${lat.toFixed(5)}&lon=${lng.toFixed(5)}&lang=es`,
+      { signal }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const props = data?.features?.[0]?.properties;
+      if (props) {
+        const primary = props.name || props.street || props.district || props.city;
+        const secondary =
+          props.district && props.district !== primary
+            ? props.district
+            : props.city && props.city !== primary
+            ? props.city
+            : '';
+        const label = [primary, secondary].filter(Boolean).join(', ');
+        if (label) {
+          reverseCache.set(key, label);
+          return label;
+        }
+      }
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError') return null;
+  }
+
+  // Intento 2: Nominatim reverse fallback
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(
+        5
+      )}&lon=${lng.toFixed(5)}&zoom=17`,
+      { signal, headers: { Accept: 'application/json' } }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const addr = data?.address || {};
+      const primary =
+        data?.name ||
+        addr.amenity ||
+        addr.road ||
+        addr.neighbourhood ||
+        addr.suburb ||
+        addr.city_district;
+      const secondary = addr.suburb || addr.neighbourhood || addr.city || addr.town;
+      const parts = [primary, secondary].filter(
+        (v, idx, arr) => typeof v === 'string' && v.trim().length > 0 && arr.indexOf(v) === idx
+      );
+      const label = parts.slice(0, 2).join(', ');
+      if (label) {
+        reverseCache.set(key, label);
+        return label;
+      }
+    }
+  } catch {
+    // fallback silencioso
+  }
+
+  return null;
+}
+

@@ -31,22 +31,26 @@ import {
 import {
   getRecentPlaces,
   PlaceSearchResult,
+  reverseGeocode,
   saveRecentPlace,
   searchPlaces,
 } from './utils/geocoding';
 
+type WhenOption = 'now' | '30m' | 'custom';
+
 interface PlanData {
   title: string;
   vibe: string;
+  when?: string;
   lat?: number;
   lng?: number;
 }
 
 const VIBE_OPTIONS = [
   { name: 'Chill', emoji: '☕' },
-  { name: 'Energía', emoji: '👟' },
-  { name: 'Aire libre', emoji: '🌳' },
-  { name: 'Nocturno', emoji: '🌙' },
+  { name: 'Rumba', emoji: '🎉' },
+  { name: 'Comida', emoji: '🍔' },
+  { name: 'Deporte', emoji: '⚽' },
 ];
 
 const AVATAR_OPTIONS = ['⚡', '🚀', '🔥', '☕', '👟', '🏃', '😎', '🎯'];
@@ -122,10 +126,14 @@ export default function App() {
   const [isGuestMode, setIsGuestMode] = useState<boolean>(false);
   const [guestJoined, setGuestJoined] = useState<boolean>(false);
 
-  const [planTitle, setPlanTitle] = useState<string>('Café y estudio en Casco Antiguo');
+  const [planTitle, setPlanTitle] = useState<string>('');
   const [selectedVibeText, setSelectedVibeText] = useState<string>('☕ Chill');
+  const [whenOption, setWhenOption] = useState<WhenOption>('now');
+  const [customTime, setCustomTime] = useState<string>('19:30');
+  const [sharedWhenLabel, setSharedWhenLabel] = useState<string | null>(null);
+  const [isAliasEditorOpen, setIsAliasEditorOpen] = useState<boolean>(false);
   const [inviteSubtitle, setInviteSubtitle] = useState<string>(
-    'Vibe: ☕ Chill · Café y estudio en Casco Antiguo'
+    'Vibe: ☕ Chill · Ahora mismo · Plan en grupo'
   );
   const [activePlan, setActivePlan] = useState<PlanData | null>(() => {
     if (typeof window !== 'undefined') {
@@ -144,13 +152,19 @@ export default function App() {
         ? window.location.host
         : 'planealo-aqui.netlify.app';
     return `https://${host}/?t=${encodeURIComponent(
-      'Café y estudio en Casco Antiguo'
+      'Plan en grupo'
     )}&v=${encodeURIComponent('☕ Chill')}`;
   });
-  const [postalTitle, setPostalTitle] = useState<string>('Café y Estudio en Casco');
+  const [postalTitle, setPostalTitle] = useState<string>('Recuerdo en Grupo');
   const [currentStyle, setCurrentStyle] = useState<'postal' | 'collage' | 'meme'>('postal');
   const [uploadedPhoto, setUploadedPhoto] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const resolvedWhenLabel = useMemo(() => {
+    if (whenOption === 'now') return 'Ahora mismo';
+    if (whenOption === '30m') return 'En 30 min';
+    return customTime ? `Hoy ${customTime}` : 'Hora por definir';
+  }, [whenOption, customTime]);
 
   // ========================================
   // MOTOR DE GEOFENCING Y TELEMETRÍA GPS
@@ -188,8 +202,13 @@ export default function App() {
   const [placeResults, setPlaceResults] = useState<PlaceSearchResult[]>([]);
   const [searchingPlaces, setSearchingPlaces] = useState<boolean>(false);
   const [selectedPlaceLabel, setSelectedPlaceLabel] = useState<string | null>(null);
+  const [reversePlaceLabel, setReversePlaceLabel] = useState<string | null>(null);
   const [recentPlaces, setRecentPlaces] = useState<PlaceSearchResult[]>(() => getRecentPlaces());
   const [userCoords, setUserCoords] = useState<[number, number]>([8.9839, -79.5212]);
+  const [gpsStatus, setGpsStatus] = useState<'searching' | 'ready' | 'denied' | 'unavailable'>(
+    'searching'
+  );
+  const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(null);
   const [isSimulatedArrival, setIsSimulatedArrival] = useState<boolean>(false);
   const [hasCelebratedArrival, setHasCelebratedArrival] = useState<boolean>(false);
 
@@ -199,8 +218,16 @@ export default function App() {
     targetCoords[0],
     targetCoords[1]
   );
-  const distanceETA = formatDistanceETA(distanceMeters);
-  const isInsideGeofence = distanceETA.isInside;
+  const effectiveGeofenceRadius =
+    GEOFENCE_RADIUS_METERS +
+    (!isSimulatedArrival && gpsAccuracyMeters && gpsAccuracyMeters > 15
+      ? Math.min(Math.round(gpsAccuracyMeters * 0.5), 30)
+      : 0);
+  const baseDistanceETA = formatDistanceETA(distanceMeters);
+  const isInsideGeofence = distanceMeters <= effectiveGeofenceRadius;
+  const distanceETA = isInsideGeofence
+    ? { ...baseDistanceETA, etaLabel: '¡Estás en el punto!', isInside: true }
+    : baseDistanceETA;
 
   // Leaflet map refs & layers
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -213,12 +240,28 @@ export default function App() {
   const watchIdRef = useRef<number | null>(null);
 
   // Telemetry, picker & toast refs
+  const [telemetryRetryNonce, setTelemetryRetryNonce] = useState<number>(0);
   const lastTelemetrySyncAtRef = useRef<number>(0);
-  const lastTelemetryInsideRef = useRef<boolean | null>(null);
+  const lastSyncedCoordsRef = useRef<[number, number] | null>(null);
+  const telemetryInFlightRef = useRef<boolean>(false);
+  const isSelectingLocationModeRef = useRef<boolean>(false);
+  const prevParticipantStatusRef = useRef<Record<string, string>>({});
+  const participantsInitializedRef = useRef<boolean>(false);
   const hasPannedForPlanRef = useRef<string | null>(null);
   const savedTargetBeforePickRef = useRef<[number, number] | null>(null);
   const isProgrammaticFlyRef = useRef<boolean>(false);
+  const hasManuallyPickedLocationRef = useRef<boolean>(
+    typeof window !== 'undefined' &&
+      Boolean(
+        new URLSearchParams(window.location.search).get('lat') &&
+          new URLSearchParams(window.location.search).get('lng')
+      )
+  );
   const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    isSelectingLocationModeRef.current = isSelectingLocationMode;
+  }, [isSelectingLocationMode]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -269,9 +312,12 @@ export default function App() {
             if (rawDraft) {
               sessionStorage.removeItem('planealo_pending_create_draft');
               const draft = JSON.parse(rawDraft);
-              if (draft.title) setPlanTitle(draft.title);
+              if (typeof draft.title === 'string') setPlanTitle(draft.title);
               if (draft.vibe) setSelectedVibeText(draft.vibe);
+              if (draft.whenOption) setWhenOption(draft.whenOption);
+              if (draft.customTime) setCustomTime(draft.customTime);
               if (typeof draft.lat === 'number' && typeof draft.lng === 'number') {
+                hasManuallyPickedLocationRef.current = Boolean(draft.manualLocation);
                 setTargetCoords([draft.lat, draft.lng]);
               }
               if (draft.placeLabel) setSelectedPlaceLabel(draft.placeLabel);
@@ -365,29 +411,140 @@ export default function App() {
   };
 
   // ========================================
-  // GPS REAL
+  // GPS REAL + RECUPERACIÓN EN PRIMER PLANO
   // ========================================
+  const applyGeoPosition = (position: GeolocationPosition) => {
+    const nextUser: [number, number] = [position.coords.latitude, position.coords.longitude];
+    setUserCoords(nextUser);
+    setGpsAccuracyMeters(
+      Number.isFinite(position.coords.accuracy) ? Math.round(position.coords.accuracy) : null
+    );
+    setGpsStatus('ready');
+    if (
+      !hasManuallyPickedLocationRef.current &&
+      !isSelectingLocationModeRef.current &&
+      !livePlanId
+    ) {
+      setTargetCoords(nextUser);
+    }
+  };
+
+  const refreshCurrentGps = (showFeedback = false) => {
+    if (isSimulatedArrival) return;
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setGpsStatus('unavailable');
+      return;
+    }
+
+    setGpsStatus((prev) => (prev === 'ready' ? 'ready' : 'searching'));
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        applyGeoPosition(position);
+        if (showFeedback) {
+          showToast('Ubicación GPS actualizada 🎯');
+        }
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsStatus('denied');
+          if (showFeedback) {
+            showToast('Activa el permiso de Ubicación en tu navegador para detectar tu llegada');
+          }
+          return;
+        }
+        // Fallback de precisión estándar (ideal en interiores/celular)
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            applyGeoPosition(pos);
+            if (showFeedback) showToast('Ubicación actualizada 🎯');
+          },
+          (fallbackErr) => {
+            if (fallbackErr.code === fallbackErr.PERMISSION_DENIED) {
+              setGpsStatus('denied');
+            }
+          },
+          { enableHighAccuracy: false, timeout: 12000, maximumAge: 30000 }
+        );
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 3000 }
+    );
+  };
+
   useEffect(() => {
     if (isSimulatedArrival) return;
-    if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
-      const watchId = navigator.geolocation.watchPosition(
-        (position) => {
-          setUserCoords([position.coords.latitude, position.coords.longitude]);
-        },
-        () => {
-          // Mantiene posición inicial si no hay permiso GPS
-        },
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
-      );
-      watchIdRef.current = watchId;
-
-      return () => {
-        navigator.geolocation.clearWatch(watchId);
-      };
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setGpsStatus('unavailable');
+      return;
     }
+
+    let cancelled = false;
+    let fallbackWatchId: number | null = null;
+
+    // 1. Lectura rápida inicial (Wi-Fi / red / GPS en caché reciente)
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        if (!cancelled) applyGeoPosition(position);
+      },
+      () => {
+        // El watcher continuo manejará la actualización
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 30000 }
+    );
+
+    // 2. Watcher continuo de alta precisión con fallback automático si falla en interiores
+    const startFallbackWatch = () => {
+      if (cancelled || fallbackWatchId !== null) return;
+      fallbackWatchId = navigator.geolocation.watchPosition(
+        (position) => {
+          if (!cancelled) applyGeoPosition(position);
+        },
+        (err) => {
+          if (!cancelled && err.code === err.PERMISSION_DENIED) {
+            setGpsStatus('denied');
+          }
+        },
+        { enableHighAccuracy: false, timeout: 20000, maximumAge: 15000 }
+      );
+    };
+
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        if (!cancelled) applyGeoPosition(position);
+      },
+      (err) => {
+        if (cancelled) return;
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsStatus('denied');
+        } else {
+          startFallbackWatch();
+        }
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 3000 }
+    );
+    watchIdRef.current = watchId;
+
+    // 3. Revalidar GPS al volver de WhatsApp o desbloquear el celular
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        refreshCurrentGps(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
+
+    return () => {
+      cancelled = true;
+      navigator.geolocation.clearWatch(watchId);
+      if (fallbackWatchId !== null) {
+        navigator.geolocation.clearWatch(fallbackWatchId);
+      }
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleResume);
+    };
   }, [isSimulatedArrival]);
 
-  // Trigger automático de Check-in al cruzar el perímetro de 50m
+  // Trigger automático de Check-in al cruzar el perímetro
   useEffect(() => {
     if (isInsideGeofence && !hasCelebratedArrival) {
       setHasCelebratedArrival(true);
@@ -411,11 +568,45 @@ export default function App() {
 
   const toggleSimulateArrival = () => {
     if (!isSimulatedArrival) {
+      const simCoords: [number, number] = [targetCoords[0] + 0.00003, targetCoords[1] + 0.00003];
       setIsSimulatedArrival(true);
-      setUserCoords([targetCoords[0] + 0.00003, targetCoords[1] + 0.00003]);
+      setGpsAccuracyMeters(5);
+      setUserCoords(simCoords);
+
+      if (authUser && livePlanId && myParticipantRecord && livePlan?.status === 'active') {
+        const simDist = calculateHaversineDistanceMeters(
+          simCoords[0],
+          simCoords[1],
+          targetCoords[0],
+          targetCoords[1]
+        );
+        telemetryInFlightRef.current = true;
+        syncMyTelemetry({
+          planId: livePlanId,
+          uid: authUser.uid,
+          lat: simCoords[0],
+          lng: simCoords[1],
+          distanceMeters: simDist,
+          etaLabel: '¡Estás en el punto!',
+          isInside: true,
+        })
+          .then(() => {
+            lastSyncedCoordsRef.current = simCoords;
+            lastTelemetrySyncAtRef.current = Date.now();
+          })
+          .catch(() => {
+            setTelemetryRetryNonce((n) => n + 1);
+          })
+          .finally(() => {
+            telemetryInFlightRef.current = false;
+          });
+      }
+      showToast('📍 Llegada simulada en el punto');
     } else {
+      const awayCoords: [number, number] = [targetCoords[0] - 0.0016, targetCoords[1] - 0.0013];
       setIsSimulatedArrival(false);
-      setUserCoords([targetCoords[0] - 0.0016, targetCoords[1] - 0.0013]);
+      setUserCoords(awayCoords);
+      showToast('Modo GPS real reactivado');
     }
   };
 
@@ -429,19 +620,28 @@ export default function App() {
     const idParam = urlParams.get('id');
     const titleParam = urlParams.get('t');
     const vibeParam = urlParams.get('v');
+    const whenParam = urlParams.get('w');
     const latParam = urlParams.get('lat');
     const lngParam = urlParams.get('lng');
     const planParam = urlParams.get('plan');
     const seenWelcome = localStorage.getItem('planealo_onboarding_seen');
     const currentDomain = window.location.host || 'planealo-aqui.netlify.app';
+    const decodedWhen = whenParam ? decodeURIComponent(whenParam) : null;
+    if (decodedWhen) {
+      setSharedWhenLabel(decodedWhen);
+    }
 
     if (latParam && lngParam) {
       const pLat = parseFloat(latParam);
       const pLng = parseFloat(lngParam);
       if (!isNaN(pLat) && !isNaN(pLng)) {
+        hasManuallyPickedLocationRef.current = true;
         setTargetCoords([pLat, pLng]);
       }
     }
+
+    const whenQuery = decodedWhen ? `&w=${encodeURIComponent(decodedWhen)}` : '';
+    const whenDisplay = decodedWhen ? ` · ${decodedWhen}` : '';
 
     if (idParam) {
       setLivePlanId(idParam);
@@ -451,17 +651,17 @@ export default function App() {
         const decodedVibe = vibeParam ? decodeURIComponent(vibeParam) : '☕ Chill';
         setPlanTitle(decodedTitle);
         setSelectedVibeText(decodedVibe);
-        setInviteSubtitle(`Vibe: ${decodedVibe} · ${decodedTitle}`);
+        setInviteSubtitle(`Vibe: ${decodedVibe}${whenDisplay} · ${decodedTitle}`);
         setPostalTitle(decodedTitle);
         const lat = latParam || targetCoords[0].toFixed(5);
         const lng = lngParam || targetCoords[1].toFixed(5);
         setInviteUrl(
           `https://${currentDomain}/?id=${encodeURIComponent(idParam)}&t=${encodeURIComponent(
             decodedTitle
-          )}&v=${encodeURIComponent(decodedVibe)}&lat=${lat}&lng=${lng}`
+          )}&v=${encodeURIComponent(decodedVibe)}${whenQuery}&lat=${lat}&lng=${lng}`
         );
       } else {
-        setInviteUrl(`https://${currentDomain}/?id=${encodeURIComponent(idParam)}`);
+        setInviteUrl(`https://${currentDomain}/?id=${encodeURIComponent(idParam)}${whenQuery}`);
         setInviteSubtitle('Conectando con la sala en vivo...');
       }
       switchView('view-invite');
@@ -470,7 +670,7 @@ export default function App() {
       const decodedVibe = vibeParam ? decodeURIComponent(vibeParam) : '☕ Chill';
       setPlanTitle(decodedTitle);
       setSelectedVibeText(decodedVibe);
-      setInviteSubtitle(`Vibe: ${decodedVibe} · ${decodedTitle}`);
+      setInviteSubtitle(`Vibe: ${decodedVibe}${whenDisplay} · ${decodedTitle}`);
       setPostalTitle(decodedTitle);
       setIsGuestMode(true);
       const lat = latParam || targetCoords[0].toFixed(5);
@@ -478,7 +678,7 @@ export default function App() {
       setInviteUrl(
         `https://${currentDomain}/?t=${encodeURIComponent(decodedTitle)}&v=${encodeURIComponent(
           decodedVibe
-        )}&lat=${lat}&lng=${lng}`
+        )}${whenQuery}&lat=${lat}&lng=${lng}`
       );
       switchView('view-invite');
     } else if (planParam) {
@@ -526,7 +726,12 @@ export default function App() {
         setLivePlan(plan);
         setPlanTitle(plan.title);
         setSelectedVibeText(plan.vibe);
-        setInviteSubtitle(`Vibe: ${plan.vibe} · ${plan.title}`);
+        const urlWhen = new URLSearchParams(window.location.search).get('w');
+        const activeWhen = urlWhen
+          ? decodeURIComponent(urlWhen)
+          : sharedWhenLabel || activePlan?.when || null;
+        const whenPart = activeWhen ? ` · ${activeWhen}` : '';
+        setInviteSubtitle(`Vibe: ${plan.vibe}${whenPart} · ${plan.title}`);
         setPostalTitle(plan.title);
         setTargetCoords([plan.targetLat, plan.targetLng]);
 
@@ -534,6 +739,7 @@ export default function App() {
           const planData: PlanData = {
             title: plan.title,
             vibe: plan.vibe,
+            when: activeWhen || undefined,
             lat: plan.targetLat,
             lng: plan.targetLng,
           };
@@ -550,17 +756,18 @@ export default function App() {
 
         const currentDomain =
           (typeof window !== 'undefined' && window.location.host) || 'planealo-aqui.netlify.app';
+        const whenQuery = activeWhen ? `&w=${encodeURIComponent(activeWhen)}` : '';
         setInviteUrl(
           `https://${currentDomain}/?id=${encodeURIComponent(plan.id)}&t=${encodeURIComponent(
             plan.title
-          )}&v=${encodeURIComponent(plan.vibe)}&lat=${plan.targetLat.toFixed(
+          )}&v=${encodeURIComponent(plan.vibe)}${whenQuery}&lat=${plan.targetLat.toFixed(
             5
           )}&lng=${plan.targetLng.toFixed(5)}`
         );
 
         if (
           mapInstanceRef.current &&
-          !isSelectingLocationMode &&
+          !isSelectingLocationModeRef.current &&
           hasPannedForPlanRef.current !== plan.id
         ) {
           hasPannedForPlanRef.current = plan.id;
@@ -572,10 +779,36 @@ export default function App() {
       }
     );
 
+    participantsInitializedRef.current = false;
+    prevParticipantStatusRef.current = {};
+
     const unsubParticipants = subscribeToParticipants(
       livePlanId,
       (participants) => {
         setLiveParticipants(participants);
+
+        // Detectar llegadas nuevas en tiempo real para notificar a todos en sala
+        const nextMap: Record<string, string> = {};
+        participants.forEach((p) => {
+          nextMap[p.uid] = p.status;
+          const prevStatus = prevParticipantStatusRef.current[p.uid];
+          if (
+            participantsInitializedRef.current &&
+            p.status === 'arrived' &&
+            prevStatus !== 'arrived' &&
+            p.uid !== authUser.uid
+          ) {
+            showToast(`📍 ¡${p.avatar || '⚡'} ${p.name} acaba de llegar al punto!`);
+            confetti({
+              particleCount: 35,
+              spread: 55,
+              origin: { y: 0.65 },
+              colors: ['#CCFF00', '#FFFFFF', '#25D366'],
+            });
+          }
+        });
+        prevParticipantStatusRef.current = nextMap;
+        participantsInitializedRef.current = true;
       },
       () => {
         setRoomError('No se pudo leer la lista de participantes.');
@@ -586,7 +819,7 @@ export default function App() {
       unsubPlan();
       unsubParticipants();
     };
-  }, [authReady, authUser, livePlanId, isSelectingLocationMode]);
+  }, [authReady, authUser, livePlanId]);
 
   const myParticipantRecord = useMemo(
     () => (authUser ? liveParticipants.find((p) => p.uid === authUser.uid) || null : null),
@@ -603,23 +836,36 @@ export default function App() {
   }, [hasJoinedCurrentRoom]);
 
   // ========================================
-  // SINCRONIZACIÓN DE TELEMETRÍA GPS EN VIVO
+  // SINCRONIZACIÓN DE TELEMETRÍA GPS EN VIVO (RECONCILIACIÓN GARANTIZADA)
   // ========================================
   useEffect(() => {
-    if (!authUser || !livePlanId || !hasJoinedCurrentRoom || livePlan?.status !== 'active') {
+    if (!authUser || !livePlanId || !myParticipantRecord || livePlan?.status !== 'active') {
+      return;
+    }
+    if (telemetryInFlightRef.current) {
       return;
     }
 
+    const expectedStatus = isInsideGeofence ? 'arrived' : 'on_the_way';
+    const statusMismatch = myParticipantRecord.status !== expectedStatus;
     const now = Date.now();
-    const insideChanged = lastTelemetryInsideRef.current !== isInsideGeofence;
     const elapsed = now - lastTelemetrySyncAtRef.current;
+    const distMoved = lastSyncedCoordsRef.current
+      ? calculateHaversineDistanceMeters(
+          lastSyncedCoordsRef.current[0],
+          lastSyncedCoordsRef.current[1],
+          userCoords[0],
+          userCoords[1]
+        )
+      : 9999;
 
-    if (!insideChanged && elapsed < 4000) {
+    const shouldSync = statusMismatch || distMoved >= 12 || elapsed >= 4000;
+    if (!shouldSync) {
       return;
     }
 
-    lastTelemetryInsideRef.current = isInsideGeofence;
-    lastTelemetrySyncAtRef.current = now;
+    let retryTimer: number | undefined;
+    telemetryInFlightRef.current = true;
 
     syncMyTelemetry({
       planId: livePlanId,
@@ -629,18 +875,34 @@ export default function App() {
       distanceMeters,
       etaLabel: distanceETA.etaLabel,
       isInside: isInsideGeofence,
-    }).catch(() => {
-      // No interrumpir UX en segundo plano si la sala se cerró justo en ese instante
-    });
+    })
+      .then(() => {
+        lastSyncedCoordsRef.current = [userCoords[0], userCoords[1]];
+        lastTelemetrySyncAtRef.current = Date.now();
+      })
+      .catch(() => {
+        // Si falló por carrera de creación o red momentánea, reintentar automáticamente
+        retryTimer = window.setTimeout(() => {
+          setTelemetryRetryNonce((n) => n + 1);
+        }, 2000);
+      })
+      .finally(() => {
+        telemetryInFlightRef.current = false;
+      });
+
+    return () => {
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
   }, [
     authUser,
     livePlanId,
-    hasJoinedCurrentRoom,
+    myParticipantRecord,
     livePlan?.status,
     userCoords,
     distanceMeters,
     distanceETA.etaLabel,
     isInsideGeofence,
+    telemetryRetryNonce,
   ]);
 
   // ========================================
@@ -714,6 +976,7 @@ export default function App() {
       targetMarkerRef.current.on('dragend', (e) => {
         const marker = e.target as L.Marker;
         const pos = marker.getLatLng();
+        hasManuallyPickedLocationRef.current = true;
         setSelectedPlaceLabel(null);
         setTargetCoords([pos.lat, pos.lng]);
       });
@@ -882,12 +1145,14 @@ export default function App() {
       if (isProgrammaticFlyRef.current) {
         isProgrammaticFlyRef.current = false;
       } else {
+        hasManuallyPickedLocationRef.current = true;
         setSelectedPlaceLabel(null);
       }
       setTargetCoords([center.lat, center.lng]);
     };
 
     const handleMapClick = (e: L.LeafletMouseEvent) => {
+      hasManuallyPickedLocationRef.current = true;
       setSelectedPlaceLabel(null);
       map.panTo(e.latlng, { animate: true });
     };
@@ -904,6 +1169,26 @@ export default function App() {
       map.off('click', handleMapClick);
     };
   }, [isSelectingLocationMode]);
+
+  // Geocodificación inversa legible para "Punto de Encuentro"
+  useEffect(() => {
+    if (selectedPlaceLabel) {
+      setReversePlaceLabel(selectedPlaceLabel);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      const label = await reverseGeocode(targetCoords[0], targetCoords[1], controller.signal);
+      if (!controller.signal.aborted) {
+        setReversePlaceLabel(label);
+      }
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [targetCoords, selectedPlaceLabel]);
 
   // Buscador de lugares con debounce (350ms)
   useEffect(() => {
@@ -933,6 +1218,7 @@ export default function App() {
 
   const selectSearchResult = (place: PlaceSearchResult) => {
     isProgrammaticFlyRef.current = true;
+    hasManuallyPickedLocationRef.current = true;
     setSelectedPlaceLabel(place.name);
     setTargetCoords([place.lat, place.lng]);
     setPlaceResults([]);
@@ -958,6 +1244,7 @@ export default function App() {
     const flyToCoords = (coords: [number, number]) => {
       if (isSelectingLocationMode) {
         isProgrammaticFlyRef.current = true;
+        hasManuallyPickedLocationRef.current = false;
         setSelectedPlaceLabel('Mi ubicación GPS');
         setTargetCoords(coords);
       }
@@ -970,6 +1257,7 @@ export default function App() {
         (pos) => {
           const fresh: [number, number] = [pos.coords.latitude, pos.coords.longitude];
           setUserCoords(fresh);
+          setGpsStatus('ready');
           flyToCoords(fresh);
         },
         () => flyToCoords(userCoords),
@@ -1003,6 +1291,10 @@ export default function App() {
   };
 
   const goToCreatePlan = () => {
+    if (!hasManuallyPickedLocationRef.current && gpsStatus === 'ready') {
+      setTargetCoords(userCoords);
+    }
+    setIsAliasEditorOpen(false);
     switchView('view-create');
   };
 
@@ -1039,10 +1331,12 @@ export default function App() {
       finalCoords = [center.lat, center.lng];
       setTargetCoords(finalCoords);
     }
+    hasManuallyPickedLocationRef.current = true;
     const placeToSave: PlaceSearchResult = {
       id: `picked_${finalCoords[0].toFixed(4)}_${finalCoords[1].toFixed(4)}`,
       name:
         selectedPlaceLabel ||
+        reversePlaceLabel ||
         `Punto (${finalCoords[0].toFixed(3)}, ${finalCoords[1].toFixed(3)})`,
       subtitle: `${finalCoords[0].toFixed(4)}, ${finalCoords[1].toFixed(4)}`,
       lat: finalCoords[0],
@@ -1066,29 +1360,6 @@ export default function App() {
     switchView('view-create');
   };
 
-  const useCurrentLocationAsTarget = () => {
-    if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setTargetCoords([pos.coords.latitude, pos.coords.longitude]);
-          if (mapInstanceRef.current) {
-            mapInstanceRef.current.panTo([pos.coords.latitude, pos.coords.longitude], {
-              animate: true,
-            });
-          }
-          showToast('Punto fijado en tu GPS actual 🎯');
-        },
-        () => {
-          setTargetCoords([userCoords[0], userCoords[1]]);
-          showToast('Punto fijado en tu posición del mapa');
-        },
-        { enableHighAccuracy: true, timeout: 8000 }
-      );
-    } else {
-      setTargetCoords([userCoords[0], userCoords[1]]);
-    }
-  };
-
   // ========================================
   // CREACIÓN DE SALA EN VIVO (HOST)
   // ========================================
@@ -1104,9 +1375,12 @@ export default function App() {
           JSON.stringify({
             title: planTitle,
             vibe: selectedVibeText,
+            whenOption,
+            customTime,
             lat: targetCoords[0],
             lng: targetCoords[1],
             placeLabel: selectedPlaceLabel,
+            manualLocation: hasManuallyPickedLocationRef.current,
           })
         );
       } catch {
@@ -1134,6 +1408,7 @@ export default function App() {
     const planData: PlanData = {
       title,
       vibe: selectedVibeText,
+      when: resolvedWhenLabel,
       lat: targetCoords[0],
       lng: targetCoords[1],
     };
@@ -1164,9 +1439,10 @@ export default function App() {
       }
 
       setActivePlan(planData);
+      setSharedWhenLabel(resolvedWhenLabel);
       setLivePlanId(newPlanId);
       setIsGuestMode(false);
-      setInviteSubtitle(`Vibe: ${selectedVibeText} · ${title}`);
+      setInviteSubtitle(`Vibe: ${selectedVibeText} · ${resolvedWhenLabel} · ${title}`);
       setPostalTitle(title);
 
       const currentDomain =
@@ -1177,7 +1453,7 @@ export default function App() {
         newPlanId
       )}&t=${encodeURIComponent(title)}&v=${encodeURIComponent(
         selectedVibeText
-      )}&lat=${lat}&lng=${lng}`;
+      )}&w=${encodeURIComponent(resolvedWhenLabel)}&lat=${lat}&lng=${lng}`;
       setInviteUrl(fullInviteUrl);
 
       showToast('Sala en vivo creada ⚡');
@@ -1191,20 +1467,27 @@ export default function App() {
 
   const openActivePlan = () => {
     if (livePlan) {
-      setInviteSubtitle(`Vibe: ${livePlan.vibe} · ${livePlan.title}`);
+      const whenText = sharedWhenLabel || activePlan?.when || null;
+      setInviteSubtitle(
+        `Vibe: ${livePlan.vibe}${whenText ? ` · ${whenText}` : ''} · ${livePlan.title}`
+      );
       setPostalTitle(livePlan.title);
     } else if (activePlan) {
-      setInviteSubtitle(`Vibe: ${activePlan.vibe} · ${activePlan.title}`);
+      const whenText = activePlan.when || null;
+      setInviteSubtitle(
+        `Vibe: ${activePlan.vibe}${whenText ? ` · ${whenText}` : ''} · ${activePlan.title}`
+      );
       setPostalTitle(activePlan.title);
       const currentDomain =
         (typeof window !== 'undefined' && window.location.host) || 'planealo-aqui.netlify.app';
       const lat = (activePlan.lat ?? targetCoords[0]).toFixed(5);
       const lng = (activePlan.lng ?? targetCoords[1]).toFixed(5);
       const idQuery = livePlanId ? `id=${encodeURIComponent(livePlanId)}&` : '';
+      const whenQuery = whenText ? `&w=${encodeURIComponent(whenText)}` : '';
       setInviteUrl(
         `https://${currentDomain}/?${idQuery}t=${encodeURIComponent(
           activePlan.title
-        )}&v=${encodeURIComponent(activePlan.vibe)}&lat=${lat}&lng=${lng}`
+        )}&v=${encodeURIComponent(activePlan.vibe)}${whenQuery}&lat=${lat}&lng=${lng}`
       );
     }
     setIsGuestMode(!isHostOfCurrentPlan);
@@ -1278,7 +1561,7 @@ export default function App() {
       });
 
       setGuestJoined(true);
-      lastTelemetryInsideRef.current = isInsideGeofence;
+      lastSyncedCoordsRef.current = [userCoords[0], userCoords[1]];
       lastTelemetrySyncAtRef.current = Date.now();
 
       confetti({
@@ -1309,6 +1592,9 @@ export default function App() {
         quickPulse: pulse,
       });
       showToast(`Pulso enviado: ${pulse}`);
+      if (pulse.includes('Llegué')) {
+        refreshCurrentGps(false);
+      }
     } catch {
       setRoomError('No se pudo enviar el pulso rápido.');
     } finally {
@@ -1742,25 +2028,45 @@ export default function App() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <div
                     className="radar-pulse-dot"
-                    style={{ backgroundColor: isInsideGeofence ? '#CCFF00' : '#8A9590' }}
+                    style={{
+                      backgroundColor:
+                        gpsStatus === 'denied'
+                          ? '#ff6b6b'
+                          : isInsideGeofence
+                          ? '#CCFF00'
+                          : '#8A9590',
+                    }}
                   />
                   <div>
                     <span
                       style={{
                         fontWeight: 800,
-                        color: isInsideGeofence ? '#CCFF00' : '#FFFFFF',
+                        color:
+                          gpsStatus === 'denied'
+                            ? '#ff8585'
+                            : isInsideGeofence
+                            ? '#CCFF00'
+                            : '#FFFFFF',
                         display: 'block',
                         fontSize: '0.8rem',
                       }}
                     >
-                      {isInsideGeofence
+                      {gpsStatus === 'denied'
+                        ? '⚠️ GPS SIN PERMISO EN NAVEGADOR'
+                        : isInsideGeofence
                         ? '📍 DENTRO DEL PERÍMETRO (<50m)'
                         : `RADAR GPS: A ${distanceETA.distanceLabel}`}
                     </span>
                     <span style={{ fontSize: '0.7rem', color: 'var(--text-gray)' }}>
-                      {isInsideGeofence
+                      {gpsStatus === 'denied'
+                        ? 'Activa Ubicación para check-in automático'
+                        : isInsideGeofence
                         ? '✅ Check-in automático confirmado'
-                        : `${distanceETA.etaLabel} · Radio Geocerca: 50m`}
+                        : gpsStatus === 'searching' && !isSimulatedArrival
+                        ? 'Buscando señal GPS precisa...'
+                        : `${distanceETA.etaLabel} · Geocerca 50m${
+                            gpsAccuracyMeters ? ` (±${gpsAccuracyMeters}m)` : ''
+                          }`}
                     </span>
                   </div>
                 </div>
@@ -1822,7 +2128,7 @@ export default function App() {
         </div>
 
         {/* ========================================
-             VISTA 2: CREAR PLAN
+             VISTA 2: CREAR PLAN (MOBILE-FIRST ERGONOMÍA)
              ======================================== */}
         <div
           id="view-create"
@@ -1833,217 +2139,304 @@ export default function App() {
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              marginBottom: '12px',
+              marginBottom: '6px',
+              flexShrink: 0,
             }}
           >
             <h3
-              style={{ cursor: 'pointer', fontSize: '0.95rem', color: 'var(--text-gray)' }}
+              style={{ cursor: 'pointer', fontSize: '0.9rem', color: 'var(--text-gray)' }}
               onClick={() => switchView('view-map')}
             >
               ← Cancelar
             </h3>
-            <span style={{ fontWeight: 800, color: 'var(--accent-neon)', fontSize: '0.9rem' }}>
+            <span style={{ fontWeight: 800, color: 'var(--accent-neon)', fontSize: '0.82rem' }}>
               Sala en Vivo
             </span>
           </div>
-          <h1>Nuevo Plan</h1>
-          <p className="subtitle">Define la vibra, el punto y tu alias para la sala.</p>
 
-          <div style={{ marginBottom: '14px' }}>
-            <label
-              style={{
-                fontSize: '0.85rem',
-                fontWeight: 700,
-                display: 'block',
-                marginBottom: '6px',
-                color: 'var(--text-white)',
-              }}
-            >
-              ¿Qué van a hacer?
-            </label>
-            <input
-              type="text"
-              id="plan-title"
-              className="input-dark"
-              maxLength={100}
-              value={planTitle}
-              onChange={(e) => setPlanTitle(e.target.value)}
-            />
-          </div>
+          <h1 style={{ fontSize: '1.5rem', marginBottom: '10px', flexShrink: 0 }}>Nuevo Plan</h1>
 
-          <label
-            style={{
-              fontSize: '0.85rem',
-              fontWeight: 700,
-              display: 'block',
-              marginBottom: '8px',
-              color: 'var(--text-white)',
-            }}
-          >
-            Selecciona la Vibe
-          </label>
-          <div className="vibe-grid" style={{ marginBottom: '14px' }}>
-            {VIBE_OPTIONS.map((v) => {
-              const isSelected = selectedVibeText.includes(v.name);
-              return (
-                <div
-                  key={v.name}
-                  className={`vibe-option-dark ${isSelected ? 'selected' : ''}`}
-                  onClick={() => selectVibe(v.name, v.emoji)}
-                >
-                  <div className="vibe-emoji">{v.emoji}</div>
-                  <div className="vibe-name">{v.name}</div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Identidad rápida en la sala */}
-          <div
-            className="card-dark"
-            style={{ marginBottom: '14px', padding: '16px', border: '1px solid var(--card-border)' }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: '8px',
-              }}
-            >
-              <label style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-white)' }}>
-                Tu Alias en el Plan
+          <div className="create-scroll-body">
+            {/* Nombre del plan */}
+            <div>
+              <label htmlFor="plan-title" className="create-field-label">
+                ¿Qué van a hacer?
               </label>
-              <span
+              <input
+                type="text"
+                id="plan-title"
+                className="input-dark"
+                style={{ padding: '12px 14px', fontSize: '0.95rem' }}
+                placeholder="Ej. Café en Casco, Birrias, Almuerzo..."
+                maxLength={100}
+                value={planTitle}
+                onChange={(e) => setPlanTitle(e.target.value)}
+              />
+            </div>
+
+            {/* 1. Selector compacto de Vibe (4 píldoras horizontales) */}
+            <div>
+              <span className="create-field-label">Vibe del Plan</span>
+              <div className="vibe-pills-row">
+                {VIBE_OPTIONS.map((v) => {
+                  const isSelected = selectedVibeText.includes(v.name);
+                  return (
+                    <button
+                      key={v.name}
+                      type="button"
+                      className={`vibe-pill-chip ${isSelected ? 'selected' : ''}`}
+                      onClick={() => selectVibe(v.name, v.emoji)}
+                    >
+                      <span>{v.emoji}</span>
+                      <span>{v.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2. Selector rápido "¿Cuándo?" */}
+            <div>
+              <span className="create-field-label">¿Cuándo?</span>
+              <div className="when-pills-row">
+                <button
+                  type="button"
+                  className={`when-pill-chip ${whenOption === 'now' ? 'selected' : ''}`}
+                  onClick={() => setWhenOption('now')}
+                >
+                  Ahora mismo
+                </button>
+                <button
+                  type="button"
+                  className={`when-pill-chip ${whenOption === '30m' ? 'selected' : ''}`}
+                  onClick={() => setWhenOption('30m')}
+                >
+                  En 30 min
+                </button>
+                <button
+                  type="button"
+                  className={`when-pill-chip ${whenOption === 'custom' ? 'selected' : ''}`}
+                  onClick={() => setWhenOption('custom')}
+                >
+                  Elegir hora
+                </button>
+              </div>
+              {whenOption === 'custom' && (
+                <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <input
+                    type="time"
+                    className="input-dark"
+                    style={{ padding: '9px 12px', fontSize: '0.9rem' }}
+                    value={customTime}
+                    onChange={(e) => setCustomTime(e.target.value)}
+                  />
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-gray)', whiteSpace: 'nowrap' }}>
+                    Hoy a las {customTime || '--:--'}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* 3. Barra colapsada "Tu Alias en el Plan" */}
+            {!isAliasEditorOpen ? (
+              <div className="alias-compact-bar">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                  <span
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '10px',
+                      background: 'rgba(204,255,0,0.12)',
+                      border: '1px solid rgba(204,255,0,0.35)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '1.05rem',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {userAvatar}
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: '0.86rem',
+                        fontWeight: 800,
+                        color: 'var(--text-white)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {resolvedAlias}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-gray)' }}>
+                      {authUser ? '✓ Cuenta conectada' : 'Tu alias en el plan'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="alias-toggle-btn"
+                  onClick={() => setIsAliasEditorOpen(true)}
+                >
+                  Cambiar
+                </button>
+              </div>
+            ) : (
+              <div
+                className="card-dark"
+                style={{ marginBottom: 0, padding: '12px 14px', border: '1px solid var(--card-border)' }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '8px',
+                  }}
+                >
+                  <label style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-white)' }}>
+                    Tu Alias en el Plan
+                  </label>
+                  <button
+                    type="button"
+                    className="alias-toggle-btn"
+                    onClick={() => setIsAliasEditorOpen(false)}
+                  >
+                    Listo
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  className="input-dark"
+                  style={{ padding: '10px 12px', fontSize: '0.88rem', marginBottom: '8px' }}
+                  placeholder="Ej. Carlos M."
+                  maxLength={40}
+                  value={userAlias}
+                  onChange={(e) => updateUserAlias(e.target.value)}
+                />
+                <div className="avatar-row">
+                  {AVATAR_OPTIONS.map((av) => (
+                    <button
+                      key={av}
+                      type="button"
+                      className={`avatar-chip ${userAvatar === av ? 'selected' : ''}`}
+                      onClick={() => updateUserAvatar(av)}
+                    >
+                      {av}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 4. Punto de Encuentro legible + acción única */}
+            <div
+              className="card-dark"
+              style={{ marginBottom: 0, padding: '12px 14px', border: '1px solid var(--card-border)' }}
+            >
+              <div
                 style={{
-                  fontSize: '0.72rem',
-                  color: authUser ? 'var(--accent-neon)' : 'var(--text-gray)',
-                  fontWeight: 700,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '8px',
+                  marginBottom: '6px',
                 }}
               >
-                {authUser ? `✓ ${authUser.email}` : 'Google requerido al crear'}
-              </span>
-            </div>
-            <input
-              type="text"
-              className="input-dark"
-              style={{ padding: '12px 14px', fontSize: '0.92rem', marginBottom: '10px' }}
-              placeholder="Ej. Carlos M."
-              maxLength={40}
-              value={userAlias}
-              onChange={(e) => updateUserAlias(e.target.value)}
-            />
-            <div className="avatar-row">
-              {AVATAR_OPTIONS.map((av) => (
-                <button
-                  key={av}
-                  type="button"
-                  className={`avatar-chip ${userAvatar === av ? 'selected' : ''}`}
-                  onClick={() => updateUserAvatar(av)}
+                <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-white)' }}>
+                  📍 Punto de Encuentro
+                </span>
+                <span
+                  className={`location-status-badge ${
+                    gpsStatus === 'denied' && !hasManuallyPickedLocationRef.current ? 'warn' : ''
+                  }`}
                 >
-                  {av}
-                </button>
-              ))}
-            </div>
-          </div>
+                  {hasManuallyPickedLocationRef.current || selectedPlaceLabel
+                    ? '✓ Punto ajustado'
+                    : gpsStatus === 'ready'
+                    ? '✓ GPS fijado'
+                    : gpsStatus === 'denied'
+                    ? '⚠️ GPS bloqueado'
+                    : '⏳ Buscando GPS'}
+                </span>
+              </div>
 
-          {/* Selector dinámico de Punto de Encuentro */}
-          <div
-            className="card-dark"
-            style={{ marginBottom: '16px', padding: '16px', border: '1px solid var(--card-border)' }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: '6px',
-              }}
-            >
-              <label
+              <div
                 style={{
-                  fontSize: '0.85rem',
+                  fontSize: '0.9rem',
                   fontWeight: 700,
                   color: 'var(--text-white)',
-                  marginBottom: 0,
-                }}
-              >
-                📍 Punto de Encuentro
-              </label>
-              <span
-                style={{
-                  fontSize: '0.72rem',
-                  color: 'var(--accent-neon)',
-                  background: 'rgba(204,255,0,0.12)',
-                  padding: '2px 8px',
-                  borderRadius: '8px',
-                  fontWeight: 800,
-                  maxWidth: '55%',
+                  marginBottom: '2px',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
                 }}
               >
-                {selectedPlaceLabel || `${targetCoords[0].toFixed(4)}, ${targetCoords[1].toFixed(4)}`}
-              </span>
-            </div>
-            <p style={{ fontSize: '0.78rem', color: 'var(--text-gray)', marginBottom: '10px' }}>
-              Ubicación exacta donde se trazará la geocerca activa de 50 metros.
-            </p>
-            <div style={{ display: 'flex', gap: '8px' }}>
+                {selectedPlaceLabel ||
+                  reversePlaceLabel ||
+                  (gpsStatus === 'ready' && !hasManuallyPickedLocationRef.current
+                    ? 'Ubicación actual detectada'
+                    : 'Punto seleccionado en el mapa')}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-gray)', marginBottom: '10px' }}>
+                {targetCoords[0].toFixed(4)}, {targetCoords[1].toFixed(4)} · Geocerca 50m
+              </div>
+
               <button
                 type="button"
                 className="btn-location-action"
+                style={{ width: '100%' }}
                 onClick={startPickingLocationOnMap}
               >
-                🗺️ Mover en Mapa
-              </button>
-              <button
-                type="button"
-                className="btn-location-action"
-                onClick={useCurrentLocationAsTarget}
-              >
-                🎯 Mi GPS Aquí
+                🗺️ Ajustar en el mapa
               </button>
             </div>
           </div>
 
-          {(authError || roomError) && (
-            <div
-              className="card-dark"
-              style={{
-                borderColor: 'rgba(255, 107, 107, 0.45)',
-                background: 'rgba(255, 107, 107, 0.08)',
-                padding: '12px 14px',
-                marginBottom: '12px',
-                textAlign: 'center',
-              }}
-            >
-              <p style={{ color: '#ff9b9b', fontSize: '0.8rem', margin: 0 }}>
-                {authError || roomError}
-              </p>
-              {authError && (
-                <a
-                  href={typeof window !== 'undefined' ? window.location.href : '#'}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    display: 'inline-block',
-                    marginTop: '8px',
-                    fontSize: '0.78rem',
-                    fontWeight: 800,
-                    color: 'var(--accent-neon)',
-                    textDecoration: 'underline',
-                  }}
-                >
-                  Abrir en Safari / Chrome fuera de la vista ↗
-                </a>
-              )}
-            </div>
-          )}
+          {/* 5. Footer fijo con errores (si existen) y CTA siempre visible */}
+          <div className="create-sticky-footer">
+            {(authError || roomError) && (
+              <div
+                className="card-dark"
+                style={{
+                  borderColor: 'rgba(255, 107, 107, 0.45)',
+                  background: 'rgba(255, 107, 107, 0.08)',
+                  padding: '9px 12px',
+                  marginBottom: '8px',
+                  textAlign: 'center',
+                }}
+              >
+                <p style={{ color: '#ff9b9b', fontSize: '0.76rem', margin: 0 }}>
+                  {authError || roomError}
+                </p>
+                {authError && (
+                  <a
+                    href={typeof window !== 'undefined' ? window.location.href : '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      display: 'inline-block',
+                      marginTop: '6px',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      color: 'var(--accent-neon)',
+                      textDecoration: 'underline',
+                    }}
+                  >
+                    Abrir en Safari / Chrome fuera de la vista ↗
+                  </a>
+                )}
+              </div>
+            )}
 
-          <div className="view-footer">
-            <button className="btn-neon" onClick={generateInvite} disabled={creatingPlan || authBusy}>
+            <button
+              className="btn-neon"
+              style={{ padding: '14px' }}
+              onClick={generateInvite}
+              disabled={creatingPlan || authBusy}
+            >
               {creatingPlan
                 ? 'Creando sala en vivo...'
                 : authBusy
@@ -2244,7 +2637,7 @@ export default function App() {
               </div>
             )}
 
-          {/* Pulsos Tácticos Instantáneos (cero ruido de chat) */}
+          {/* Pulsos Tácticos Instantáneos + Estado de GPS en vivo */}
           {authUser &&
             livePlanId &&
             hasJoinedCurrentRoom &&
@@ -2256,19 +2649,45 @@ export default function App() {
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     marginBottom: '8px',
+                    gap: '6px',
                   }}
                 >
                   <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-white)' }}>
-                    ⚡ Pulso rápido (1 toque)
+                    {myParticipantRecord?.status === 'arrived'
+                      ? '📍 ¡Llegada confirmada en vivo!'
+                      : '⚡ Pulso rápido (1 toque)'}
                   </span>
-                  <button
-                    type="button"
-                    className="radar-btn-sim"
-                    onClick={toggleSimulateArrival}
-                  >
-                    {isSimulatedArrival ? 'GPS Real' : 'Simular Llegada'}
-                  </button>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    {!isSimulatedArrival && (
+                      <button
+                        type="button"
+                        className="radar-btn-sim"
+                        onClick={() => refreshCurrentGps(true)}
+                        title="Actualizar posición GPS ahora"
+                      >
+                        🔄 GPS
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="radar-btn-sim"
+                      onClick={toggleSimulateArrival}
+                    >
+                      {isSimulatedArrival ? 'GPS Real' : 'Simular Llegada'}
+                    </button>
+                  </div>
                 </div>
+                {gpsStatus === 'denied' && !isSimulatedArrival && (
+                  <p style={{ fontSize: '0.74rem', color: '#ff9b9b', marginBottom: '8px' }}>
+                    ⚠️ El navegador bloqueó tu ubicación GPS. Permite Ubicación o usa "Simular Llegada".
+                  </p>
+                )}
+                {gpsStatus !== 'denied' && !isSimulatedArrival && myParticipantRecord?.status !== 'arrived' && (
+                  <p style={{ fontSize: '0.73rem', color: 'var(--text-gray)', marginBottom: '8px' }}>
+                    Distancia actual al punto: <b style={{ color: 'var(--text-white)' }}>{distanceETA.distanceLabel}</b>
+                    {gpsAccuracyMeters ? ` (precisión ±${gpsAccuracyMeters}m)` : ''} — Check-in automático al entrar en 50m.
+                  </p>
+                )}
                 <div className="pulse-grid">
                   {PULSE_OPTIONS.map((pulse) => {
                     const isCurrent = myParticipantRecord?.quickPulse === pulse;
