@@ -35,13 +35,22 @@ import {
   saveRecentPlace,
   searchPlaces,
 } from './utils/geocoding';
+import {
+  ALLY_VENUES,
+  AllyVenue,
+  getAllyVenueById,
+  getAllyVenueCoords,
+  SIMULATED_ALLY_FRIENDS,
+} from './data/allyVenues';
 
 type WhenOption = 'now' | '30m' | 'custom';
+type LocationMode = 'free' | 'ally';
 
 interface PlanData {
   title: string;
   vibe: string;
   when?: string;
+  allyId?: string;
   lat?: number;
   lng?: number;
 }
@@ -132,6 +141,29 @@ export default function App() {
   const [customTime, setCustomTime] = useState<string>('19:30');
   const [sharedWhenLabel, setSharedWhenLabel] = useState<string | null>(null);
   const [isAliasEditorOpen, setIsAliasEditorOpen] = useState<boolean>(false);
+  const [locationMode, setLocationMode] = useState<LocationMode>('free');
+  const [selectedAllyId, setSelectedAllyId] = useState<string | null>(null);
+  const [activeAllyId, setActiveAllyId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const urlAlly = new URLSearchParams(window.location.search).get('ally');
+    if (urlAlly) return urlAlly;
+    try {
+      const saved = localStorage.getItem('planealo_active_plan');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return parsed.allyId || null;
+      }
+    } catch {
+      // safe fallback
+    }
+    return null;
+  });
+  const [allyAnchorCoords, setAllyAnchorCoords] = useState<[number, number]>(DEFAULT_MEETING_POINT);
+  const [simulatedFriendsCount, setSimulatedFriendsCount] = useState<number>(0);
+  const [confirmingRedeem, setConfirmingRedeem] = useState<boolean>(false);
+  const [liveClockText, setLiveClockText] = useState<string>(() =>
+    new Date().toLocaleTimeString('es-ES', { hour12: false })
+  );
   const [inviteSubtitle, setInviteSubtitle] = useState<string>(
     'Vibe: ☕ Chill · Ahora mismo · Plan en grupo'
   );
@@ -165,6 +197,9 @@ export default function App() {
     if (whenOption === '30m') return 'En 30 min';
     return customTime ? `Hoy ${customTime}` : 'Hora por definir';
   }, [whenOption, customTime]);
+
+  const selectedAllyVenue = useMemo(() => getAllyVenueById(selectedAllyId), [selectedAllyId]);
+  const activeAllyVenue = useMemo(() => getAllyVenueById(activeAllyId), [activeAllyId]);
 
   // ========================================
   // MOTOR DE GEOFENCING Y TELEMETRÍA GPS
@@ -237,6 +272,7 @@ export default function App() {
   const geofenceCircleRef = useRef<L.Circle | null>(null);
   const polylineRef = useRef<L.Polyline | null>(null);
   const otherMarkersRef = useRef<Record<string, L.Marker>>({});
+  const simMarkersRef = useRef<L.Marker[]>([]);
   const watchIdRef = useRef<number | null>(null);
 
   // Telemetry, picker & toast refs
@@ -250,6 +286,8 @@ export default function App() {
   const hasPannedForPlanRef = useRef<string | null>(null);
   const savedTargetBeforePickRef = useRef<[number, number] | null>(null);
   const isProgrammaticFlyRef = useRef<boolean>(false);
+  const hasCelebratedChallengeRef = useRef<boolean>(false);
+  const lastAuthErrorRef = useRef<string | null>(null);
   const hasManuallyPickedLocationRef = useRef<boolean>(
     typeof window !== 'undefined' &&
       Boolean(
@@ -316,6 +354,10 @@ export default function App() {
               if (draft.vibe) setSelectedVibeText(draft.vibe);
               if (draft.whenOption) setWhenOption(draft.whenOption);
               if (draft.customTime) setCustomTime(draft.customTime);
+              if (draft.locationMode === 'ally' || draft.locationMode === 'free') {
+                setLocationMode(draft.locationMode);
+              }
+              if (draft.selectedAllyId) setSelectedAllyId(draft.selectedAllyId);
               if (typeof draft.lat === 'number' && typeof draft.lng === 'number') {
                 hasManuallyPickedLocationRef.current = Boolean(draft.manualLocation);
                 setTargetCoords([draft.lat, draft.lng]);
@@ -382,6 +424,7 @@ export default function App() {
   const handleGoogleLogin = async (): Promise<User | null> => {
     setAuthBusy(true);
     setAuthError(null);
+    lastAuthErrorRef.current = null;
     try {
       const cred = await signInWithGoogle();
       if (!cred) {
@@ -392,6 +435,7 @@ export default function App() {
       return cred.user;
     } catch (err: unknown) {
       const msg = formatAuthError(err);
+      lastAuthErrorRef.current = msg;
       setAuthError(msg);
       showToast(msg);
       return null;
@@ -621,6 +665,7 @@ export default function App() {
     const titleParam = urlParams.get('t');
     const vibeParam = urlParams.get('v');
     const whenParam = urlParams.get('w');
+    const allyParam = urlParams.get('ally');
     const latParam = urlParams.get('lat');
     const lngParam = urlParams.get('lng');
     const planParam = urlParams.get('plan');
@@ -629,6 +674,9 @@ export default function App() {
     const decodedWhen = whenParam ? decodeURIComponent(whenParam) : null;
     if (decodedWhen) {
       setSharedWhenLabel(decodedWhen);
+    }
+    if (allyParam) {
+      setActiveAllyId(allyParam);
     }
 
     if (latParam && lngParam) {
@@ -641,6 +689,7 @@ export default function App() {
     }
 
     const whenQuery = decodedWhen ? `&w=${encodeURIComponent(decodedWhen)}` : '';
+    const allyQuery = allyParam ? `&ally=${encodeURIComponent(allyParam)}` : '';
     const whenDisplay = decodedWhen ? ` · ${decodedWhen}` : '';
 
     if (idParam) {
@@ -658,10 +707,12 @@ export default function App() {
         setInviteUrl(
           `https://${currentDomain}/?id=${encodeURIComponent(idParam)}&t=${encodeURIComponent(
             decodedTitle
-          )}&v=${encodeURIComponent(decodedVibe)}${whenQuery}&lat=${lat}&lng=${lng}`
+          )}&v=${encodeURIComponent(decodedVibe)}${whenQuery}${allyQuery}&lat=${lat}&lng=${lng}`
         );
       } else {
-        setInviteUrl(`https://${currentDomain}/?id=${encodeURIComponent(idParam)}${whenQuery}`);
+        setInviteUrl(
+          `https://${currentDomain}/?id=${encodeURIComponent(idParam)}${whenQuery}${allyQuery}`
+        );
         setInviteSubtitle('Conectando con la sala en vivo...');
       }
       switchView('view-invite');
@@ -678,7 +729,7 @@ export default function App() {
       setInviteUrl(
         `https://${currentDomain}/?t=${encodeURIComponent(decodedTitle)}&v=${encodeURIComponent(
           decodedVibe
-        )}${whenQuery}&lat=${lat}&lng=${lng}`
+        )}${whenQuery}${allyQuery}&lat=${lat}&lng=${lng}`
       );
       switchView('view-invite');
     } else if (planParam) {
@@ -726,10 +777,16 @@ export default function App() {
         setLivePlan(plan);
         setPlanTitle(plan.title);
         setSelectedVibeText(plan.vibe);
-        const urlWhen = new URLSearchParams(window.location.search).get('w');
+        const urlParamsNow = new URLSearchParams(window.location.search);
+        const urlWhen = urlParamsNow.get('w');
+        const urlAlly = urlParamsNow.get('ally');
         const activeWhen = urlWhen
           ? decodeURIComponent(urlWhen)
           : sharedWhenLabel || activePlan?.when || null;
+        const resolvedAlly = urlAlly || activeAllyId || activePlan?.allyId || null;
+        if (resolvedAlly && resolvedAlly !== activeAllyId) {
+          setActiveAllyId(resolvedAlly);
+        }
         const whenPart = activeWhen ? ` · ${activeWhen}` : '';
         setInviteSubtitle(`Vibe: ${plan.vibe}${whenPart} · ${plan.title}`);
         setPostalTitle(plan.title);
@@ -740,6 +797,7 @@ export default function App() {
             title: plan.title,
             vibe: plan.vibe,
             when: activeWhen || undefined,
+            allyId: resolvedAlly || undefined,
             lat: plan.targetLat,
             lng: plan.targetLng,
           };
@@ -757,10 +815,11 @@ export default function App() {
         const currentDomain =
           (typeof window !== 'undefined' && window.location.host) || 'planealo-aqui.netlify.app';
         const whenQuery = activeWhen ? `&w=${encodeURIComponent(activeWhen)}` : '';
+        const allyQuery = resolvedAlly ? `&ally=${encodeURIComponent(resolvedAlly)}` : '';
         setInviteUrl(
           `https://${currentDomain}/?id=${encodeURIComponent(plan.id)}&t=${encodeURIComponent(
             plan.title
-          )}&v=${encodeURIComponent(plan.vibe)}${whenQuery}&lat=${plan.targetLat.toFixed(
+          )}&v=${encodeURIComponent(plan.vibe)}${whenQuery}${allyQuery}&lat=${plan.targetLat.toFixed(
             5
           )}&lng=${plan.targetLng.toFixed(5)}`
         );
@@ -1123,6 +1182,46 @@ export default function App() {
     });
   }, [liveParticipants, authUser, livePlanId]);
 
+  // 6. Marcadores simulados dentro de la geocerca para pruebas del reto en Locales Aliados
+  useEffect(() => {
+    if (!mapInstanceRef.current) return;
+    const map = mapInstanceRef.current;
+
+    simMarkersRef.current.forEach((m) => map.removeLayer(m));
+    simMarkersRef.current = [];
+
+    if (!activeAllyVenue || simulatedFriendsCount <= 0 || isSelectingLocationMode) return;
+
+    const count = Math.min(simulatedFriendsCount, SIMULATED_ALLY_FRIENDS.length);
+    for (let i = 0; i < count; i++) {
+      const friend = SIMULATED_ALLY_FRIENDS[i];
+      const lat = targetCoords[0] + friend.dLat;
+      const lng = targetCoords[1] + friend.dLng;
+      const iconHtml = `
+        <div style="display:flex; flex-direction:column; align-items:center; transform: translateY(-4px);">
+          <div style="background:#0C1410; border:2px solid #00E676; border-radius:50%; width:34px; height:34px; display:flex; align-items:center; justify-content:center; font-size:16px; box-shadow:0 0 14px rgba(0,230,118,0.55);">
+            ${friend.avatar}
+          </div>
+          <span style="margin-top:2px; background:#06110B; color:#00E676; border:1px solid rgba(0,230,118,0.45); padding:1px 6px; border-radius:8px; font-size:10px; font-weight:800; white-space:nowrap;">
+            ${friend.name}
+          </span>
+        </div>
+      `;
+      const icon = L.divIcon({
+        className: 'custom-sim-friend-marker',
+        html: iconHtml,
+        iconSize: [64, 52],
+        iconAnchor: [32, 26],
+      });
+      const marker = L.marker([lat, lng], { icon })
+        .addTo(map)
+        .bindPopup(
+          `<div style="text-align:center; padding:2px;"><b style="color:#00E676;">${friend.avatar} ${friend.name}</b><p style="font-size:11px; color:#E6E8E7; margin-top:2px;">Dentro de geocerca 50m ✅</p></div>`
+        );
+      simMarkersRef.current.push(marker);
+    }
+  }, [activeAllyVenue, simulatedFriendsCount, targetCoords, isSelectingLocationMode]);
+
   // Motor de Mira Fija Central (estilo Uber/InDrive) y toque para centrar
   useEffect(() => {
     if (!mapInstanceRef.current || !isSelectingLocationMode) return;
@@ -1291,6 +1390,8 @@ export default function App() {
   };
 
   const goToCreatePlan = () => {
+    const anchor = gpsStatus === 'ready' ? userCoords : DEFAULT_MEETING_POINT;
+    setAllyAnchorCoords(anchor);
     if (!hasManuallyPickedLocationRef.current && gpsStatus === 'ready') {
       setTargetCoords(userCoords);
     }
@@ -1304,6 +1405,31 @@ export default function App() {
 
   const selectVibe = (vibeName: string, emoji: string) => {
     setSelectedVibeText(`${emoji} ${vibeName}`);
+  };
+
+  const handleSelectLocationMode = (mode: LocationMode) => {
+    setLocationMode(mode);
+    if (mode === 'free') {
+      setSelectedAllyId(null);
+      if (selectedPlaceLabel && ALLY_VENUES.some((v) => v.name === selectedPlaceLabel)) {
+        setSelectedPlaceLabel(null);
+      }
+    } else if (selectedAllyVenue) {
+      const coords = getAllyVenueCoords(selectedAllyVenue, allyAnchorCoords);
+      hasManuallyPickedLocationRef.current = true;
+      setTargetCoords(coords);
+      setSelectedPlaceLabel(selectedAllyVenue.name);
+    }
+  };
+
+  const selectAllyVenue = (venue: AllyVenue) => {
+    setLocationMode('ally');
+    setSelectedAllyId(venue.id);
+    hasManuallyPickedLocationRef.current = true;
+    const coords = getAllyVenueCoords(venue, allyAnchorCoords);
+    setTargetCoords(coords);
+    setSelectedPlaceLabel(venue.name);
+    showToast(`${venue.emoji} ${venue.name} seleccionado`);
   };
 
   const startPickingLocationOnMap = () => {
@@ -1367,6 +1493,55 @@ export default function App() {
     if (creatingPlan) return;
     setRoomError(null);
 
+    if (locationMode === 'ally' && !selectedAllyVenue) {
+      showToast('Elige un local aliado para activar el reto 🔥');
+      return;
+    }
+
+    const activeVenue = locationMode === 'ally' ? selectedAllyVenue : null;
+    const title = planTitle.trim() || (activeVenue ? `Reto en ${activeVenue.name}` : 'Plan en grupo');
+
+    const activateLocalAllyPrototype = () => {
+      const localPlanData: PlanData = {
+        title,
+        vibe: selectedVibeText,
+        when: resolvedWhenLabel,
+        allyId: activeVenue?.id,
+        lat: targetCoords[0],
+        lng: targetCoords[1],
+      };
+      try {
+        localStorage.setItem('planealo_active_plan', JSON.stringify(localPlanData));
+      } catch {
+        // safe fallback
+      }
+      setActivePlan(localPlanData);
+      setActiveAllyId(activeVenue?.id || null);
+      setSimulatedFriendsCount(0);
+      setConfirmingRedeem(false);
+      hasCelebratedChallengeRef.current = false;
+      setSharedWhenLabel(resolvedWhenLabel);
+      setIsGuestMode(false);
+      setInviteSubtitle(`Vibe: ${selectedVibeText} · ${resolvedWhenLabel} · ${title}`);
+      setPostalTitle(activeVenue ? `${activeVenue.name} · ${title}` : title);
+
+      const currentDomain =
+        (typeof window !== 'undefined' && window.location.host) || 'planealo-aqui.netlify.app';
+      const lat = targetCoords[0].toFixed(5);
+      const lng = targetCoords[1].toFixed(5);
+      const allyQuery = activeVenue ? `&ally=${encodeURIComponent(activeVenue.id)}` : '';
+      setInviteUrl(
+        `https://${currentDomain}/?t=${encodeURIComponent(title)}&v=${encodeURIComponent(
+          selectedVibeText
+        )}&w=${encodeURIComponent(resolvedWhenLabel)}${allyQuery}&lat=${lat}&lng=${lng}`
+      );
+      setAuthError(null);
+      setRoomError(null);
+      showToast(`Reto activado en ${activeVenue?.name} 🔥`);
+      switchView('view-map');
+      mapInstanceRef.current?.panTo(targetCoords, { animate: true });
+    };
+
     let activeUser = auth.currentUser;
     if (!activeUser) {
       try {
@@ -1377,6 +1552,8 @@ export default function App() {
             vibe: selectedVibeText,
             whenOption,
             customTime,
+            locationMode,
+            selectedAllyId,
             lat: targetCoords[0],
             lng: targetCoords[1],
             placeLabel: selectedPlaceLabel,
@@ -1387,7 +1564,12 @@ export default function App() {
         // safe fallback
       }
       activeUser = await handleGoogleLogin();
-      if (!activeUser) return;
+      if (!activeUser) {
+        if (activeVenue && lastAuthErrorRef.current) {
+          activateLocalAllyPrototype();
+        }
+        return;
+      }
       try {
         sessionStorage.removeItem('planealo_pending_create_draft');
       } catch {
@@ -1395,7 +1577,6 @@ export default function App() {
       }
     }
 
-    const title = planTitle.trim() || 'Plan en grupo';
     const hostAlias =
       userAlias.trim() ||
       activeUser.displayName?.split(' ')[0] ||
@@ -1409,6 +1590,7 @@ export default function App() {
       title,
       vibe: selectedVibeText,
       when: resolvedWhenLabel,
+      allyId: activeVenue?.id,
       lat: targetCoords[0],
       lng: targetCoords[1],
     };
@@ -1439,27 +1621,36 @@ export default function App() {
       }
 
       setActivePlan(planData);
+      setActiveAllyId(activeVenue?.id || null);
+      setSimulatedFriendsCount(0);
+      setConfirmingRedeem(false);
+      hasCelebratedChallengeRef.current = false;
       setSharedWhenLabel(resolvedWhenLabel);
       setLivePlanId(newPlanId);
       setIsGuestMode(false);
       setInviteSubtitle(`Vibe: ${selectedVibeText} · ${resolvedWhenLabel} · ${title}`);
-      setPostalTitle(title);
+      setPostalTitle(activeVenue ? `${activeVenue.name} · ${title}` : title);
 
       const currentDomain =
         (typeof window !== 'undefined' && window.location.host) || 'planealo-aqui.netlify.app';
       const lat = targetCoords[0].toFixed(5);
       const lng = targetCoords[1].toFixed(5);
+      const allyQuery = activeVenue ? `&ally=${encodeURIComponent(activeVenue.id)}` : '';
       const fullInviteUrl = `https://${currentDomain}/?id=${encodeURIComponent(
         newPlanId
       )}&t=${encodeURIComponent(title)}&v=${encodeURIComponent(
         selectedVibeText
-      )}&w=${encodeURIComponent(resolvedWhenLabel)}&lat=${lat}&lng=${lng}`;
+      )}&w=${encodeURIComponent(resolvedWhenLabel)}${allyQuery}&lat=${lat}&lng=${lng}`;
       setInviteUrl(fullInviteUrl);
 
-      showToast('Sala en vivo creada ⚡');
+      showToast(activeVenue ? `Reto activado en ${activeVenue.name} 🔥` : 'Sala en vivo creada ⚡');
       switchView('view-invite');
     } catch {
-      setRoomError('Error al crear la sala en vivo. Verifica tu conexión e inténtalo de nuevo.');
+      if (activeVenue) {
+        activateLocalAllyPrototype();
+      } else {
+        setRoomError('Error al crear la sala en vivo. Verifica tu conexión e inténtalo de nuevo.');
+      }
     } finally {
       setCreatingPlan(false);
     }
@@ -1468,8 +1659,9 @@ export default function App() {
   const openActivePlan = () => {
     if (livePlan) {
       const whenText = sharedWhenLabel || activePlan?.when || null;
+      const allyText = activeAllyVenue ? ` · ${activeAllyVenue.emoji} ${activeAllyVenue.name}` : '';
       setInviteSubtitle(
-        `Vibe: ${livePlan.vibe}${whenText ? ` · ${whenText}` : ''} · ${livePlan.title}`
+        `Vibe: ${livePlan.vibe}${whenText ? ` · ${whenText}` : ''}${allyText} · ${livePlan.title}`
       );
       setPostalTitle(livePlan.title);
     } else if (activePlan) {
@@ -1484,10 +1676,11 @@ export default function App() {
       const lng = (activePlan.lng ?? targetCoords[1]).toFixed(5);
       const idQuery = livePlanId ? `id=${encodeURIComponent(livePlanId)}&` : '';
       const whenQuery = whenText ? `&w=${encodeURIComponent(whenText)}` : '';
+      const allyQuery = activePlan.allyId ? `&ally=${encodeURIComponent(activePlan.allyId)}` : '';
       setInviteUrl(
         `https://${currentDomain}/?${idQuery}t=${encodeURIComponent(
           activePlan.title
-        )}&v=${encodeURIComponent(activePlan.vibe)}${whenQuery}&lat=${lat}&lng=${lng}`
+        )}&v=${encodeURIComponent(activePlan.vibe)}${whenQuery}${allyQuery}&lat=${lat}&lng=${lng}`
       );
     }
     setIsGuestMode(!isHostOfCurrentPlan);
@@ -1697,6 +1890,104 @@ export default function App() {
     () => liveParticipants.filter((p) => p.status === 'arrived').length,
     [liveParticipants]
   );
+
+  // ========================================
+  // RETO DE LOCALES ALIADOS & PASE PARA MESERO
+  // ========================================
+  const allyRequiredCount = activeAllyVenue?.requiredCount ?? 4;
+  const realArrivedInZone = livePlanId ? arrivedCount : isInsideGeofence ? 1 : 0;
+  const challengeArrivedCount = activeAllyVenue
+    ? Math.min(allyRequiredCount, realArrivedInZone + simulatedFriendsCount)
+    : 0;
+  const isChallengeUnlocked = Boolean(
+    activeAllyVenue && challengeArrivedCount >= allyRequiredCount
+  );
+
+  useEffect(() => {
+    if (!isChallengeUnlocked) {
+      hasCelebratedChallengeRef.current = false;
+      setConfirmingRedeem(false);
+      return;
+    }
+
+    if (!hasCelebratedChallengeRef.current) {
+      hasCelebratedChallengeRef.current = true;
+      confetti({
+        particleCount: 75,
+        spread: 75,
+        origin: { y: 0.35 },
+        colors: ['#00E676', '#CCFF00', '#FFFFFF'],
+      });
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate([90, 40, 120]);
+        } catch {
+          // safe fallback
+        }
+      }
+      showToast(`🔥 ¡Reto desbloqueado en ${activeAllyVenue?.name}! Muestra el pase al mesero`);
+    }
+
+    const updateClock = () => {
+      setLiveClockText(new Date().toLocaleTimeString('es-ES', { hour12: false }));
+    };
+    updateClock();
+    const timer = window.setInterval(updateClock, 1000);
+    return () => window.clearInterval(timer);
+  }, [isChallengeUnlocked, activeAllyVenue]);
+
+  const handleSimulateAllyFriend = () => {
+    if (!activeAllyVenue) return;
+    const maxExtra = Math.max(0, allyRequiredCount - realArrivedInZone);
+    if (simulatedFriendsCount >= maxExtra) {
+      showToast('🎉 Ya están los 4/4 amigos dentro de la geocerca');
+      return;
+    }
+    const nextSim = simulatedFriendsCount + 1;
+    setSimulatedFriendsCount(nextSim);
+    const nextTotal = Math.min(allyRequiredCount, realArrivedInZone + nextSim);
+    if (nextTotal < allyRequiredCount) {
+      showToast(`📍 Amigo en zona (${nextTotal}/${allyRequiredCount})`);
+    }
+  };
+
+  const handleResetAllySimulation = () => {
+    setSimulatedFriendsCount(0);
+    setConfirmingRedeem(false);
+    hasCelebratedChallengeRef.current = false;
+    showToast('Simulación reiniciada (0 amigos extra)');
+  };
+
+  const confirmAllyRedeem = async () => {
+    if (!activeAllyVenue) return;
+    setConfirmingRedeem(false);
+    setPostalTitle(`${activeAllyVenue.name} · ${activeAllyVenue.rewardShort}`);
+    confetti({
+      particleCount: 90,
+      spread: 85,
+      origin: { y: 0.5 },
+      colors: ['#00E676', '#CCFF00', '#FFFFFF'],
+    });
+    showToast(`✅ Beneficio canjeado en ${activeAllyVenue.name}`);
+    setActiveAllyId(null);
+    setSimulatedFriendsCount(0);
+
+    try {
+      if (livePlanId && livePlan?.status === 'active' && isHostOfCurrentPlan) {
+        await finishLivePlan(livePlanId);
+      }
+    } catch {
+      // continuar hacia el recuerdo incluso sin conexión o en modo vista previa
+    }
+    try {
+      localStorage.removeItem('planealo_active_plan');
+      localStorage.removeItem('planealo_active_plan_id');
+    } catch {
+      // safe fallback
+    }
+    setActivePlan(null);
+    switchView('view-memory');
+  };
 
   const handleSavePostal = async () => {
     try {
@@ -2023,98 +2314,355 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              /* Radar GPS de Geocerca en Tiempo Real */
-              <div className={`radar-pill ${isInsideGeofence ? 'inside' : ''}`}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div
-                    className="radar-pulse-dot"
-                    style={{
-                      backgroundColor:
-                        gpsStatus === 'denied'
-                          ? '#ff6b6b'
+              <>
+                {/* Tarjeta superior fija de Progreso del Reto / Pase de Beneficio Desbloqueado */}
+                {activeAllyVenue && livePlan?.status !== 'finished' && (
+                  isChallengeUnlocked ? (
+                    <div className="unlocked-pass-card" id="ally-unlocked-pass">
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '8px',
+                        }}
+                      >
+                        <div>
+                          <div
+                            style={{
+                              fontSize: '0.68rem',
+                              fontWeight: 900,
+                              color: 'var(--accent-emerald)',
+                              letterSpacing: '0.06em',
+                            }}
+                          >
+                            PASE DE BENEFICIO DESBLOQUEADO
+                          </div>
+                          <div
+                            style={{
+                              fontSize: '0.95rem',
+                              fontWeight: 800,
+                              color: 'var(--text-white)',
+                              marginTop: '1px',
+                            }}
+                          >
+                            {activeAllyVenue.emoji} {activeAllyVenue.name}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleResetAllySimulation}
+                          style={{
+                            background: 'rgba(255,255,255,0.06)',
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            color: 'var(--text-gray)',
+                            borderRadius: '8px',
+                            padding: '4px 8px',
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                          title="Reiniciar prueba"
+                        >
+                          Reiniciar
+                        </button>
+                      </div>
+
+                      <div
+                        style={{
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          color: '#d2ffe6',
+                        }}
+                      >
+                        🎁 {activeAllyVenue.rewardShort} · {challengeArrivedCount}/{allyRequiredCount} en zona
+                      </div>
+
+                      {/* Reloj digital anti-captura + código único del grupo */}
+                      <div className="pass-security-strip">
+                        <div className="pass-clock-box">
+                          <span
+                            className="radar-pulse-dot"
+                            style={{ backgroundColor: '#00E676', boxShadow: '0 0 8px #00E676' }}
+                          />
+                          <span>{liveClockText}</span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ fontSize: '0.68rem', color: 'var(--text-gray)', fontWeight: 700 }}>
+                            CÓDIGO
+                          </span>
+                          <span className="pass-code-box">{activeAllyVenue.promoCode}</span>
+                        </div>
+                      </div>
+
+                      {!confirmingRedeem ? (
+                        <button
+                          type="button"
+                          className="pass-redeem-btn"
+                          onClick={() => setConfirmingRedeem(true)}
+                        >
+                          Canjear en Mesa
+                        </button>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          <span
+                            style={{
+                              fontSize: '0.72rem',
+                              color: '#d2ffe6',
+                              fontWeight: 700,
+                              textAlign: 'center',
+                            }}
+                          >
+                            El mesero valida y confirma el descuento en mesa:
+                          </span>
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button
+                              type="button"
+                              className="pass-redeem-btn"
+                              style={{ flex: 2 }}
+                              onClick={confirmAllyRedeem}
+                            >
+                              Confirmar Canje ✓
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmingRedeem(false)}
+                              style={{
+                                flex: 1,
+                                background: 'rgba(255,255,255,0.08)',
+                                border: '1px solid rgba(255,255,255,0.14)',
+                                color: 'var(--text-white)',
+                                borderRadius: '12px',
+                                fontSize: '0.76rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="challenge-progress-card" id="ally-challenge-card">
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '8px',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontSize: '0.68rem',
+                              fontWeight: 800,
+                              color: 'var(--accent-emerald)',
+                              letterSpacing: '0.04em',
+                            }}
+                          >
+                            PROGRESO DEL RETO · {activeAllyVenue.emoji} {activeAllyVenue.name}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: '0.82rem',
+                              fontWeight: 800,
+                              color: 'var(--text-white)',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              marginTop: '1px',
+                            }}
+                          >
+                            {activeAllyVenue.rewardBadge}
+                          </div>
+                        </div>
+                        {(activePlan || livePlan) && (
+                          <button
+                            type="button"
+                            onClick={openActivePlan}
+                            style={{
+                              background: 'rgba(0,230,118,0.14)',
+                              border: '1px solid rgba(0,230,118,0.35)',
+                              color: 'var(--accent-emerald)',
+                              borderRadius: '10px',
+                              padding: '5px 9px',
+                              fontSize: '0.72rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Sala →
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="challenge-segments-row" aria-label="Progreso del reto">
+                        {Array.from({ length: allyRequiredCount }).map((_, idx) => (
+                          <div
+                            key={idx}
+                            className={`challenge-segment ${
+                              idx < challengeArrivedCount ? 'filled' : ''
+                            }`}
+                          />
+                        ))}
+                      </div>
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '8px',
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: '0.73rem',
+                            fontWeight: 700,
+                            color: 'var(--text-gray)',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          <b style={{ color: 'var(--accent-emerald)' }}>
+                            {challengeArrivedCount} / {allyRequiredCount}
+                          </b>{' '}
+                          amigos dentro de la geocerca de 50m
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          className="challenge-sim-btn"
+                          onClick={handleSimulateAllyFriend}
+                        >
+                          Simular llegada de amigos (+1 en zona)
+                        </button>
+                        {simulatedFriendsCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleResetAllySimulation}
+                            style={{
+                              background: 'rgba(255,255,255,0.06)',
+                              border: '1px solid rgba(255,255,255,0.12)',
+                              color: 'var(--text-gray)',
+                              borderRadius: '10px',
+                              padding: '7px 9px',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                )}
+
+                {/* Radar GPS de Geocerca en Tiempo Real */}
+                <div className={`radar-pill ${isInsideGeofence ? 'inside' : ''}`}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div
+                      className="radar-pulse-dot"
+                      style={{
+                        backgroundColor:
+                          gpsStatus === 'denied'
+                            ? '#ff6b6b'
+                            : isInsideGeofence
+                            ? '#CCFF00'
+                            : '#8A9590',
+                      }}
+                    />
+                    <div>
+                      <span
+                        style={{
+                          fontWeight: 800,
+                          color:
+                            gpsStatus === 'denied'
+                              ? '#ff8585'
+                              : isInsideGeofence
+                              ? '#CCFF00'
+                              : '#FFFFFF',
+                          display: 'block',
+                          fontSize: '0.8rem',
+                        }}
+                      >
+                        {gpsStatus === 'denied'
+                          ? '⚠️ GPS SIN PERMISO EN NAVEGADOR'
                           : isInsideGeofence
-                          ? '#CCFF00'
-                          : '#8A9590',
-                    }}
-                  />
+                          ? '📍 DENTRO DEL PERÍMETRO (<50m)'
+                          : `RADAR GPS: A ${distanceETA.distanceLabel}`}
+                      </span>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-gray)' }}>
+                        {gpsStatus === 'denied'
+                          ? 'Activa Ubicación para check-in automático'
+                          : isInsideGeofence
+                          ? '✅ Check-in automático confirmado'
+                          : gpsStatus === 'searching' && !isSimulatedArrival
+                          ? 'Buscando señal GPS precisa...'
+                          : `${distanceETA.etaLabel} · Geocerca 50m${
+                              gpsAccuracyMeters ? ` (±${gpsAccuracyMeters}m)` : ''
+                            }`}
+                      </span>
+                    </div>
+                  </div>
+                  <button className="radar-btn-sim" onClick={toggleSimulateArrival}>
+                    {isSimulatedArrival ? 'GPS Real' : 'Simular Llegada'}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* Píldora flotante para supervisar la sala en vivo (cuando no hay tarjeta de Local Aliado activa) */}
+            {!isSelectingLocationMode &&
+              !activeAllyVenue &&
+              (activePlan || livePlan) &&
+              livePlan?.status !== 'finished' && (
+                <div className="active-plan-pill" id="map-plan-pill" onClick={openActivePlan}>
                   <div>
                     <span
                       style={{
+                        fontSize: '0.75rem',
+                        color: 'var(--accent-neon)',
                         fontWeight: 800,
-                        color:
-                          gpsStatus === 'denied'
-                            ? '#ff8585'
-                            : isInsideGeofence
-                            ? '#CCFF00'
-                            : '#FFFFFF',
                         display: 'block',
-                        fontSize: '0.8rem',
                       }}
                     >
-                      {gpsStatus === 'denied'
-                        ? '⚠️ GPS SIN PERMISO EN NAVEGADOR'
-                        : isInsideGeofence
-                        ? '📍 DENTRO DEL PERÍMETRO (<50m)'
-                        : `RADAR GPS: A ${distanceETA.distanceLabel}`}
+                      ⚡ SALA EN VIVO
                     </span>
-                    <span style={{ fontSize: '0.7rem', color: 'var(--text-gray)' }}>
-                      {gpsStatus === 'denied'
-                        ? 'Activa Ubicación para check-in automático'
-                        : isInsideGeofence
-                        ? '✅ Check-in automático confirmado'
-                        : gpsStatus === 'searching' && !isSimulatedArrival
-                        ? 'Buscando señal GPS precisa...'
-                        : `${distanceETA.etaLabel} · Geocerca 50m${
-                            gpsAccuracyMeters ? ` (±${gpsAccuracyMeters}m)` : ''
-                          }`}
+                    <span
+                      style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-white)' }}
+                      id="map-pill-title"
+                    >
+                      {livePlan?.title || activePlan?.title}
                     </span>
                   </div>
-                </div>
-                <button className="radar-btn-sim" onClick={toggleSimulateArrival}>
-                  {isSimulatedArrival ? 'GPS Real' : 'Simular Llegada'}
-                </button>
-              </div>
-            )}
-
-            {/* Píldora flotante para supervisar la sala en vivo */}
-            {!isSelectingLocationMode && (activePlan || livePlan) && livePlan?.status !== 'finished' && (
-              <div className="active-plan-pill" id="map-plan-pill" onClick={openActivePlan}>
-                <div>
                   <span
                     style={{
-                      fontSize: '0.75rem',
+                      fontSize: '0.82rem',
+                      background: 'rgba(204,255,0,0.15)',
                       color: 'var(--accent-neon)',
+                      padding: '4px 10px',
+                      borderRadius: '12px',
                       fontWeight: 800,
-                      display: 'block',
+                      whiteSpace: 'nowrap',
                     }}
+                    id="map-pill-count"
                   >
-                    ⚡ SALA EN VIVO
-                  </span>
-                  <span
-                    style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-white)' }}
-                    id="map-pill-title"
-                  >
-                    {livePlan?.title || activePlan?.title}
+                    {liveParticipants.length > 0
+                      ? `${arrivedCount}/${liveParticipants.length} en punto →`
+                      : 'Abrir sala →'}
                   </span>
                 </div>
-                <span
-                  style={{
-                    fontSize: '0.82rem',
-                    background: 'rgba(204,255,0,0.15)',
-                    color: 'var(--accent-neon)',
-                    padding: '4px 10px',
-                    borderRadius: '12px',
-                    fontWeight: 800,
-                    whiteSpace: 'nowrap',
-                  }}
-                  id="map-pill-count"
-                >
-                  {liveParticipants.length > 0
-                    ? `${arrivedCount}/${liveParticipants.length} en punto →`
-                    : 'Abrir sala →'}
-                </span>
-              </div>
-            )}
+              )}
           </div>
 
           {!isSelectingLocationMode && (
@@ -2331,7 +2879,7 @@ export default function App() {
               </div>
             )}
 
-            {/* 4. Punto de Encuentro legible + acción única */}
+            {/* 4. Punto de Encuentro con Selector Segmentado (Punto Libre vs Locales Aliados) */}
             <div
               className="card-dark"
               style={{ marginBottom: 0, padding: '12px 14px', border: '1px solid var(--card-border)' }}
@@ -2342,7 +2890,7 @@ export default function App() {
                   justifyContent: 'space-between',
                   alignItems: 'center',
                   gap: '8px',
-                  marginBottom: '6px',
+                  marginBottom: '8px',
                 }}
               >
                 <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-white)' }}>
@@ -2353,7 +2901,9 @@ export default function App() {
                     gpsStatus === 'denied' && !hasManuallyPickedLocationRef.current ? 'warn' : ''
                   }`}
                 >
-                  {hasManuallyPickedLocationRef.current || selectedPlaceLabel
+                  {locationMode === 'ally' && selectedAllyVenue
+                    ? `✓ ${selectedAllyVenue.name}`
+                    : hasManuallyPickedLocationRef.current || selectedPlaceLabel
                     ? '✓ Punto ajustado'
                     : gpsStatus === 'ready'
                     ? '✓ GPS fijado'
@@ -2363,35 +2913,116 @@ export default function App() {
                 </span>
               </div>
 
-              <div
-                style={{
-                  fontSize: '0.9rem',
-                  fontWeight: 700,
-                  color: 'var(--text-white)',
-                  marginBottom: '2px',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {selectedPlaceLabel ||
-                  reversePlaceLabel ||
-                  (gpsStatus === 'ready' && !hasManuallyPickedLocationRef.current
-                    ? 'Ubicación actual detectada'
-                    : 'Punto seleccionado en el mapa')}
-              </div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-gray)', marginBottom: '10px' }}>
-                {targetCoords[0].toFixed(4)}, {targetCoords[1].toFixed(4)} · Geocerca 50m
+              {/* Selector segmentado de 2 opciones */}
+              <div className="location-mode-segmented" role="tablist" aria-label="Tipo de punto">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={locationMode === 'free'}
+                  className={`location-mode-btn ${locationMode === 'free' ? 'active' : ''}`}
+                  onClick={() => handleSelectLocationMode('free')}
+                >
+                  Punto Libre
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={locationMode === 'ally'}
+                  className={`location-mode-btn ${locationMode === 'ally' ? 'active' : ''}`}
+                  onClick={() => handleSelectLocationMode('ally')}
+                >
+                  Locales Aliados 🔥
+                </button>
               </div>
 
-              <button
-                type="button"
-                className="btn-location-action"
-                style={{ width: '100%' }}
-                onClick={startPickingLocationOnMap}
-              >
-                🗺️ Ajustar en el mapa
-              </button>
+              {locationMode === 'free' ? (
+                <>
+                  <div
+                    style={{
+                      fontSize: '0.9rem',
+                      fontWeight: 700,
+                      color: 'var(--text-white)',
+                      marginBottom: '2px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {selectedPlaceLabel ||
+                      reversePlaceLabel ||
+                      (gpsStatus === 'ready' && !hasManuallyPickedLocationRef.current
+                        ? 'Ubicación actual detectada'
+                        : 'Punto seleccionado en el mapa')}
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-gray)', marginBottom: '10px' }}>
+                    {targetCoords[0].toFixed(4)}, {targetCoords[1].toFixed(4)} · Geocerca 50m
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn-location-action"
+                    style={{ width: '100%' }}
+                    onClick={startPickingLocationOnMap}
+                  >
+                    🗺️ Ajustar en el mapa
+                  </button>
+                </>
+              ) : (
+                <div className="ally-venues-list">
+                  {ALLY_VENUES.map((venue) => {
+                    const venueCoords = getAllyVenueCoords(venue, allyAnchorCoords);
+                    const distMeters = calculateHaversineDistanceMeters(
+                      allyAnchorCoords[0],
+                      allyAnchorCoords[1],
+                      venueCoords[0],
+                      venueCoords[1]
+                    );
+                    const distLabel = formatDistanceETA(distMeters).distanceLabel;
+                    const isSelected = selectedAllyId === venue.id;
+                    return (
+                      <button
+                        key={venue.id}
+                        type="button"
+                        className={`ally-venue-card ${isSelected ? 'selected' : ''}`}
+                        onClick={() => selectAllyVenue(venue)}
+                      >
+                        <div className="ally-venue-top">
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontSize: '0.86rem',
+                                fontWeight: 800,
+                                color: 'var(--text-white)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                              }}
+                            >
+                              <span>{venue.emoji}</span>
+                              <span>{venue.name}</span>
+                            </div>
+                            <div style={{ fontSize: '0.69rem', color: 'var(--text-gray)' }}>
+                              {venue.category} · Geocerca 50m
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              fontSize: '0.73rem',
+                              fontWeight: 800,
+                              color: isSelected ? 'var(--accent-emerald)' : 'var(--text-gray)',
+                              whiteSpace: 'nowrap',
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            A {distLabel}
+                          </span>
+                        </div>
+                        <span className="ally-venue-reward">🎁 {venue.rewardBadge}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
@@ -2433,14 +3064,24 @@ export default function App() {
 
             <button
               className="btn-neon"
-              style={{ padding: '14px' }}
+              style={{
+                padding: '14px',
+                backgroundColor:
+                  locationMode === 'ally' && selectedAllyVenue
+                    ? 'var(--accent-emerald)'
+                    : 'var(--accent-neon)',
+              }}
               onClick={generateInvite}
               disabled={creatingPlan || authBusy}
             >
               {creatingPlan
-                ? 'Creando sala en vivo...'
+                ? locationMode === 'ally' && selectedAllyVenue
+                  ? 'Activando reto...'
+                  : 'Creando sala en vivo...'
                 : authBusy
                 ? 'Conectando con Google...'
+                : locationMode === 'ally' && selectedAllyVenue
+                ? 'Activar Reto y Armar Enlace'
                 : authUser
                 ? 'Armar enlace en vivo ⚡'
                 : 'Conectar con Google y armar sala ⚡'}
@@ -2481,11 +3122,63 @@ export default function App() {
           <h1>
             {livePlan?.status === 'finished'
               ? '¡Encuentro completado! 🏁'
+              : activeAllyVenue
+              ? `Reto en ${activeAllyVenue.name} 🔥`
               : '¡Plan listo para rodar! 🔥'}
           </h1>
-          <p className="subtitle" id="invite-subtitle">
+          <p className="subtitle" id="invite-subtitle" style={{ marginBottom: activeAllyVenue ? '10px' : '20px' }}>
             {inviteSubtitle}
           </p>
+          {activeAllyVenue && (
+            <div
+              className="card-dark"
+              style={{
+                padding: '10px 14px',
+                marginBottom: '12px',
+                borderColor: 'rgba(0, 230, 118, 0.35)',
+                background: 'rgba(0, 230, 118, 0.08)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#d2ffe6' }}>
+                  🎁 {activeAllyVenue.rewardBadge}
+                </div>
+                <div
+                  style={{
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    color: 'var(--accent-emerald)',
+                    marginTop: '2px',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {challengeArrivedCount}/{allyRequiredCount} en zona de 50m
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => switchView('view-map')}
+                style={{
+                  background: 'var(--accent-emerald)',
+                  color: '#06110B',
+                  border: 'none',
+                  borderRadius: '10px',
+                  padding: '7px 11px',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+              >
+                Ver Radar 🎯
+              </button>
+            </div>
+          )}
 
           {(authError || roomError) && (
             <div
@@ -2839,13 +3532,20 @@ export default function App() {
             <button
               className="btn-neon"
               onClick={() => switchView('view-map')}
-              style={{
-                background: 'var(--card-dark)',
-                color: 'var(--text-white)',
-                border: '1px solid var(--card-border)',
-              }}
+              style={
+                activeAllyVenue
+                  ? {
+                      background: 'var(--accent-emerald)',
+                      color: '#06110B',
+                    }
+                  : {
+                      background: 'var(--card-dark)',
+                      color: 'var(--text-white)',
+                      border: '1px solid var(--card-border)',
+                    }
+              }
             >
-              Ver Mapa en Vivo
+              {activeAllyVenue ? 'Ver Radar del Reto en Vivo 🎯' : 'Ver Mapa en Vivo'}
             </button>
           </div>
         </div>
