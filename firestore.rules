@@ -39,6 +39,20 @@ service cloud.firestore {
       return lng is number && lng >= -180 && lng <= 180;
     }
 
+    function hasValidParticipantCoords(data) {
+      return isValidLat(data.lat)
+        && isValidLng(data.lng)
+        && data.distanceMeters is number
+        && data.distanceMeters >= 0
+        && data.distanceMeters <= 20000000;
+    }
+
+    function hasNullParticipantCoords(data) {
+      return data.lat == null
+        && data.lng == null
+        && data.distanceMeters == null;
+    }
+
     // =========================================================
     // VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP)
     // =========================================================
@@ -64,12 +78,12 @@ service cloud.firestore {
 
     function isValidParticipant(data, planId, participantId) {
       return data.keys().hasAll([
-          'uid', 'planId', 'name', 'avatar', 'role', 'status',
+          'uid', 'planId', 'name', 'avatar', 'role', 'status', 'atPoint',
           'quickPulse', 'lat', 'lng', 'distanceMeters', 'etaLabel',
           'joinedAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'planId', 'name', 'avatar', 'role', 'status',
+          'uid', 'planId', 'name', 'avatar', 'role', 'status', 'atPoint',
           'quickPulse', 'lat', 'lng', 'distanceMeters', 'etaLabel',
           'joinedAt', 'updatedAt'
         ])
@@ -78,11 +92,24 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
         && data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 12
         && data.role is string && data.role in ['host', 'guest']
-        && data.status is string && data.status in ['on_the_way', 'arrived']
+        && data.status is string && data.status in [
+          'Esperando señal GPS...',
+          'Calibrando precisión GPS...',
+          'on_the_way',
+          'arrived'
+        ]
+        && data.atPoint is bool
         && data.quickPulse is string && data.quickPulse.size() <= 60
-        && isValidLat(data.lat)
-        && isValidLng(data.lng)
-        && data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 20000000
+        && (hasNullParticipantCoords(data) || hasValidParticipantCoords(data))
+        && (
+          (data.atPoint == false && data.status != 'arrived')
+          || (
+            data.atPoint == true
+            && data.status == 'arrived'
+            && hasValidParticipantCoords(data)
+            && data.distanceMeters <= 50
+          )
+        )
         && data.etaLabel is string && data.etaLabel.size() >= 1 && data.etaLabel.size() <= 40
         && data.joinedAt is timestamp
         && data.updatedAt is timestamp;
@@ -182,12 +209,17 @@ service cloud.firestore {
           && (
             // Acción 1: Actualización de telemetría GPS y estado de geocerca
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'lat', 'lng', 'distanceMeters', 'etaLabel', 'updatedAt'
+              'status', 'atPoint', 'lat', 'lng', 'distanceMeters', 'etaLabel', 'updatedAt'
             ])
             ||
             // Acción 2: Actualización de alias, avatar o pulso rápido táctico
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'avatar', 'quickPulse', 'updatedAt'
+            ])
+            ||
+            // Acción 3: Reingreso / reseteo limpio de perfil y telemetría GPS al abrir enlace
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'avatar', 'quickPulse', 'status', 'atPoint', 'lat', 'lng', 'distanceMeters', 'etaLabel', 'updatedAt'
             ])
           );
 

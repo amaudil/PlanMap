@@ -104,8 +104,12 @@
         },
         "status": {
           "type": "string",
-          "description": "Estado de proximidad respecto a la geocerca de 50m",
-          "enum": ["on_the_way", "arrived"]
+          "description": "Estado de proximidad respecto a la geocerca de 50m (solo 'arrived' si hay GPS válido y distanceMeters <= 50)",
+          "enum": ["Esperando señal GPS...", "Calibrando precisión GPS...", "on_the_way", "arrived"]
+        },
+        "atPoint": {
+          "type": "boolean",
+          "description": "Verdadero únicamente cuando lat/lng son válidos y distanceMeters <= 50"
         },
         "quickPulse": {
           "type": "string",
@@ -115,15 +119,15 @@
         },
         "lat": {
           "type": "number",
-          "description": "Última latitud reportada del participante"
+          "description": "Última latitud reportada del participante (null si el GPS aún no está disponible)"
         },
         "lng": {
           "type": "number",
-          "description": "Última longitud reportada del participante"
+          "description": "Última longitud reportada del participante (null si el GPS aún no está disponible)"
         },
         "distanceMeters": {
           "type": "number",
-          "description": "Distancia calculada en metros al punto de encuentro"
+          "description": "Distancia calculada en metros al punto de encuentro (null si el GPS aún no está disponible)"
         },
         "etaLabel": {
           "type": "string",
@@ -149,6 +153,7 @@
         "avatar",
         "role",
         "status",
+        "atPoint",
         "quickPulse",
         "lat",
         "lng",

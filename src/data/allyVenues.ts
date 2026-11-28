@@ -68,10 +68,3 @@ export function getAllyVenueCoords(
     Number((anchorCoords[1] + venue.offsetLng).toFixed(5)),
   ];
 }
-
-export const SIMULATED_ALLY_FRIENDS = [
-  { name: 'Sofía', avatar: '😎', dLat: 0.00014, dLng: -0.00011 },
-  { name: 'Mateo', avatar: '🚀', dLat: -0.00012, dLng: 0.00015 },
-  { name: 'Vale', avatar: '🔥', dLat: 0.0001, dLng: 0.00016 },
-  { name: 'Diego', avatar: '⚡', dLat: -0.00015, dLng: -0.00013 },
-];

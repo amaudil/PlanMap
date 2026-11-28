@@ -12,6 +12,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { calculateHaversineDistanceMeters } from '../utils/geofencing';
 
 export interface LivePlanDoc {
   id: string;
@@ -26,17 +27,24 @@ export interface LivePlanDoc {
   updatedAt?: Timestamp | null;
 }
 
+export type ParticipantGpsStatus =
+  | 'Esperando señal GPS...'
+  | 'Calibrando precisión GPS...'
+  | 'on_the_way'
+  | 'arrived';
+
 export interface LiveParticipantDoc {
   uid: string;
   planId: string;
   name: string;
   avatar: string;
   role: 'host' | 'guest';
-  status: 'on_the_way' | 'arrived';
+  status: ParticipantGpsStatus;
+  atPoint?: boolean;
   quickPulse: string;
-  lat: number;
-  lng: number;
-  distanceMeters: number;
+  lat: number | null;
+  lng: number | null;
+  distanceMeters: number | null;
   etaLabel: string;
   joinedAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
@@ -53,6 +61,47 @@ const MAX_AVATAR_LEN = 12;
 const MAX_PULSE_LEN = 60;
 const MAX_ETA_LEN = 40;
 const MAX_DISTANCE_METERS = 20000000;
+const STRICT_GEOFENCE_METERS = 50;
+
+export function isAtPoint(
+  participant: Pick<LiveParticipantDoc, 'lat' | 'lng' | 'distanceMeters'> | null | undefined,
+  targetCoords?: [number, number]
+): boolean {
+  if (!participant) return false;
+  const { lat, lng, distanceMeters } = participant;
+  if (
+    lat === null ||
+    lng === null ||
+    typeof lat !== 'number' ||
+    typeof lng !== 'number' ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return false;
+  }
+  if (
+    typeof distanceMeters !== 'number' ||
+    Number.isNaN(distanceMeters) ||
+    !Number.isFinite(distanceMeters) ||
+    distanceMeters < 0 ||
+    distanceMeters > STRICT_GEOFENCE_METERS
+  ) {
+    return false;
+  }
+  if (targetCoords) {
+    const liveDist = calculateHaversineDistanceMeters(lat, lng, targetCoords[0], targetCoords[1]);
+    if (!Number.isFinite(liveDist) || liveDist > STRICT_GEOFENCE_METERS) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export const hasArrived = isAtPoint;
 
 function clampStr(val: string, maxLen: number, fallback: string): string {
   const trimmed = (val || '').trim();
@@ -60,19 +109,71 @@ function clampStr(val: string, maxLen: number, fallback: string): string {
   return trimmed.slice(0, maxLen);
 }
 
-function clampLat(lat: number): number {
+function clampTargetLat(lat: number): number {
   if (!Number.isFinite(lat)) return 8.9824;
   return Math.max(-90, Math.min(90, lat));
 }
 
-function clampLng(lng: number): number {
+function clampTargetLng(lng: number): number {
   if (!Number.isFinite(lng)) return -79.5199;
   return Math.max(-180, Math.min(180, lng));
 }
 
-function clampDist(meters: number): number {
-  if (!Number.isFinite(meters) || meters < 0) return 0;
-  return Math.min(MAX_DISTANCE_METERS, Math.round(meters));
+function sanitizeParticipantTelemetry(params: {
+  lat: number | null;
+  lng: number | null;
+  distanceMeters: number | null;
+  etaLabel: string;
+  isInside: boolean;
+  pendingStatus?: 'Esperando señal GPS...' | 'Calibrando precisión GPS...';
+}): {
+  lat: number | null;
+  lng: number | null;
+  distanceMeters: number | null;
+  etaLabel: string;
+  status: ParticipantGpsStatus;
+  atPoint: boolean;
+} {
+  const pendingLabel = params.pendingStatus || 'Esperando señal GPS...';
+  const hasValidCoords =
+    params.lat !== null &&
+    params.lng !== null &&
+    typeof params.lat === 'number' &&
+    Number.isFinite(params.lat) &&
+    params.lat >= -90 &&
+    params.lat <= 90 &&
+    typeof params.lng === 'number' &&
+    Number.isFinite(params.lng) &&
+    params.lng >= -180 &&
+    params.lng <= 180 &&
+    typeof params.distanceMeters === 'number' &&
+    !Number.isNaN(params.distanceMeters) &&
+    Number.isFinite(params.distanceMeters) &&
+    params.distanceMeters >= 0;
+
+  if (!hasValidCoords) {
+    return {
+      lat: null,
+      lng: null,
+      distanceMeters: null,
+      etaLabel: pendingLabel,
+      status: pendingLabel,
+      atPoint: false,
+    };
+  }
+
+  const cleanDist = Math.min(MAX_DISTANCE_METERS, Math.round(params.distanceMeters as number));
+  const arrived =
+    params.isInside &&
+    isAtPoint({ lat: params.lat, lng: params.lng, distanceMeters: cleanDist });
+  return {
+    lat: params.lat as number,
+    lng: params.lng as number,
+    distanceMeters: cleanDist,
+    etaLabel: clampStr(params.etaLabel, MAX_ETA_LEN, arrived ? '¡Estás en el punto!' : 'En camino'),
+    status: arrived ? 'arrived' : 'on_the_way',
+    atPoint: arrived,
+  };
 }
 
 export function generateSafePlanId(): string {
@@ -99,9 +200,9 @@ export async function createLivePlanRoom(params: {
   hostUid: string;
   hostName: string;
   hostAvatar: string;
-  hostLat: number;
-  hostLng: number;
-  distanceMeters: number;
+  hostLat: number | null;
+  hostLng: number | null;
+  distanceMeters: number | null;
   etaLabel: string;
   isInside: boolean;
 }): Promise<void> {
@@ -114,7 +215,13 @@ export async function createLivePlanRoom(params: {
   const cleanHostName = clampStr(params.hostName, MAX_HOST_NAME_LEN, 'Anfitrión');
   const cleanParticipantName = clampStr(params.hostName, MAX_PARTICIPANT_NAME_LEN, 'Anfitrión');
   const cleanAvatar = clampStr(params.hostAvatar, MAX_AVATAR_LEN, '⚡');
-  const cleanEta = clampStr(params.etaLabel, MAX_ETA_LEN, 'En camino');
+  const telemetry = sanitizeParticipantTelemetry({
+    lat: params.hostLat,
+    lng: params.hostLng,
+    distanceMeters: params.distanceMeters,
+    etaLabel: params.etaLabel,
+    isInside: params.isInside,
+  });
 
   try {
     const batch = writeBatch(db);
@@ -124,8 +231,8 @@ export async function createLivePlanRoom(params: {
     batch.set(planRef, {
       title: cleanTitle,
       vibe: cleanVibe,
-      targetLat: clampLat(params.targetLat),
-      targetLng: clampLng(params.targetLng),
+      targetLat: clampTargetLat(params.targetLat),
+      targetLng: clampTargetLng(params.targetLng),
       hostId: hostUid,
       hostName: cleanHostName,
       status: 'active',
@@ -139,12 +246,13 @@ export async function createLivePlanRoom(params: {
       name: cleanParticipantName,
       avatar: cleanAvatar,
       role: 'host',
-      status: params.isInside ? 'arrived' : 'on_the_way',
+      status: telemetry.status,
+      atPoint: telemetry.atPoint,
       quickPulse: '⚡ Sala creada',
-      lat: clampLat(params.hostLat),
-      lng: clampLng(params.hostLng),
-      distanceMeters: clampDist(params.distanceMeters),
-      etaLabel: cleanEta,
+      lat: telemetry.lat,
+      lng: telemetry.lng,
+      distanceMeters: telemetry.distanceMeters,
+      etaLabel: telemetry.etaLabel,
       joinedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -171,17 +279,22 @@ export async function joinOrUpdateGuestInRoom(params: {
   uid: string;
   name: string;
   avatar: string;
-  lat: number;
-  lng: number;
-  distanceMeters: number;
-  etaLabel: string;
-  isInside: boolean;
 }): Promise<void> {
   const { planId, uid } = params;
   const path = `plans/${planId}/participants/${uid}`;
   const cleanName = clampStr(params.name, MAX_PARTICIPANT_NAME_LEN, 'Invitado');
   const cleanAvatar = clampStr(params.avatar, MAX_AVATAR_LEN, '🏃');
-  const cleanEta = clampStr(params.etaLabel, MAX_ETA_LEN, 'En camino');
+
+  // Al entrar o reconectarse al enlace, siempre limpiar a null antes de recibir el primer watchPosition real
+  const resetState = {
+    lat: null,
+    lng: null,
+    distanceMeters: null,
+    atPoint: false,
+    status: 'Esperando señal GPS...' as const,
+    etaLabel: 'Esperando señal GPS...',
+    quickPulse: '🚀 Voy en camino',
+  };
 
   try {
     const participantRef = doc(db, 'plans', planId, 'participants', uid);
@@ -194,12 +307,7 @@ export async function joinOrUpdateGuestInRoom(params: {
         name: cleanName,
         avatar: cleanAvatar,
         role: 'guest',
-        status: params.isInside ? 'arrived' : 'on_the_way',
-        quickPulse: params.isInside ? '📍 ¡Ya llegué!' : '🚀 Voy en camino',
-        lat: clampLat(params.lat),
-        lng: clampLng(params.lng),
-        distanceMeters: clampDist(params.distanceMeters),
-        etaLabel: cleanEta,
+        ...resetState,
         joinedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -207,15 +315,7 @@ export async function joinOrUpdateGuestInRoom(params: {
       await updateDoc(participantRef, {
         name: cleanName,
         avatar: cleanAvatar,
-        quickPulse: params.isInside ? '📍 ¡Ya llegué!' : '🚀 Voy en camino',
-        updatedAt: serverTimestamp(),
-      });
-      await updateDoc(participantRef, {
-        status: params.isInside ? 'arrived' : 'on_the_way',
-        lat: clampLat(params.lat),
-        lng: clampLng(params.lng),
-        distanceMeters: clampDist(params.distanceMeters),
-        etaLabel: cleanEta,
+        ...resetState,
         updatedAt: serverTimestamp(),
       });
     }
@@ -227,23 +327,32 @@ export async function joinOrUpdateGuestInRoom(params: {
 export async function syncMyTelemetry(params: {
   planId: string;
   uid: string;
-  lat: number;
-  lng: number;
-  distanceMeters: number;
+  lat: number | null;
+  lng: number | null;
+  distanceMeters: number | null;
   etaLabel: string;
   isInside: boolean;
+  pendingStatus?: 'Esperando señal GPS...' | 'Calibrando precisión GPS...';
 }): Promise<void> {
   const { planId, uid } = params;
   const path = `plans/${planId}/participants/${uid}`;
-  const cleanEta = clampStr(params.etaLabel, MAX_ETA_LEN, 'En camino');
+  const telemetry = sanitizeParticipantTelemetry({
+    lat: params.lat,
+    lng: params.lng,
+    distanceMeters: params.distanceMeters,
+    etaLabel: params.etaLabel,
+    isInside: params.isInside,
+    pendingStatus: params.pendingStatus,
+  });
 
   try {
     await updateDoc(doc(db, 'plans', planId, 'participants', uid), {
-      status: params.isInside ? 'arrived' : 'on_the_way',
-      lat: clampLat(params.lat),
-      lng: clampLng(params.lng),
-      distanceMeters: clampDist(params.distanceMeters),
-      etaLabel: cleanEta,
+      status: telemetry.status,
+      atPoint: telemetry.atPoint,
+      lat: telemetry.lat,
+      lng: telemetry.lng,
+      distanceMeters: telemetry.distanceMeters,
+      etaLabel: telemetry.etaLabel,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -322,13 +431,21 @@ export function subscribeToParticipants(
       snapshot.forEach((docSnap) => {
         list.push(docSnap.data() as LiveParticipantDoc);
       });
-      // Ordenar: Host primero, luego llegados, luego por distancia ascendente
+      // Ordenar: Host primero, luego llegados con GPS real, luego por distancia ascendente
       list.sort((a, b) => {
         if (a.role === 'host' && b.role !== 'host') return -1;
         if (b.role === 'host' && a.role !== 'host') return 1;
-        if (a.status === 'arrived' && b.status !== 'arrived') return -1;
-        if (b.status === 'arrived' && a.status !== 'arrived') return 1;
-        return a.distanceMeters - b.distanceMeters;
+        const aHasGps = typeof a.lat === 'number' && typeof a.lng === 'number';
+        const bHasGps = typeof b.lat === 'number' && typeof b.lng === 'number';
+        const aArrived = isAtPoint(a);
+        const bArrived = isAtPoint(b);
+        if (aArrived && !bArrived) return -1;
+        if (bArrived && !aArrived) return 1;
+        if (aHasGps && !bHasGps) return -1;
+        if (bHasGps && !aHasGps) return 1;
+        const distA = typeof a.distanceMeters === 'number' ? a.distanceMeters : Number.POSITIVE_INFINITY;
+        const distB = typeof b.distanceMeters === 'number' ? b.distanceMeters : Number.POSITIVE_INFINITY;
+        return distA - distB;
       });
       onParticipants(list);
     },

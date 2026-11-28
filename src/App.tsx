@@ -13,6 +13,8 @@ import {
   createLivePlanRoom,
   finishLivePlan,
   generateSafePlanId,
+  hasArrived,
+  isAtPoint,
   joinOrUpdateGuestInRoom,
   LiveParticipantDoc,
   LivePlanDoc,
@@ -40,7 +42,6 @@ import {
   AllyVenue,
   getAllyVenueById,
   getAllyVenueCoords,
-  SIMULATED_ALLY_FRIENDS,
 } from './data/allyVenues';
 
 type WhenOption = 'now' | '30m' | 'custom';
@@ -87,6 +88,28 @@ function getStoredString(key: string, fallback: string): string {
   } catch {
     return fallback;
   }
+}
+
+function hasValidParticipantCoords(p: LiveParticipantDoc): boolean {
+  return (
+    p.lat !== null &&
+    p.lng !== null &&
+    typeof p.lat === 'number' &&
+    Number.isFinite(p.lat) &&
+    p.lat >= -90 &&
+    p.lat <= 90 &&
+    typeof p.lng === 'number' &&
+    Number.isFinite(p.lng) &&
+    p.lng >= -180 &&
+    p.lng <= 180
+  );
+}
+
+function isParticipantArrivedInTarget(
+  p: LiveParticipantDoc,
+  target: [number, number]
+): boolean {
+  return isAtPoint(p, target) && hasArrived(p, target);
 }
 
 export default function App() {
@@ -159,7 +182,6 @@ export default function App() {
     return null;
   });
   const [allyAnchorCoords, setAllyAnchorCoords] = useState<[number, number]>(DEFAULT_MEETING_POINT);
-  const [simulatedFriendsCount, setSimulatedFriendsCount] = useState<number>(0);
   const [confirmingRedeem, setConfirmingRedeem] = useState<boolean>(false);
   const [liveClockText, setLiveClockText] = useState<string>(() =>
     new Date().toLocaleTimeString('es-ES', { hour12: false })
@@ -239,30 +261,60 @@ export default function App() {
   const [selectedPlaceLabel, setSelectedPlaceLabel] = useState<string | null>(null);
   const [reversePlaceLabel, setReversePlaceLabel] = useState<string | null>(null);
   const [recentPlaces, setRecentPlaces] = useState<PlaceSearchResult[]>(() => getRecentPlaces());
-  const [userCoords, setUserCoords] = useState<[number, number]>([8.9839, -79.5212]);
-  const [gpsStatus, setGpsStatus] = useState<'searching' | 'ready' | 'denied' | 'unavailable'>(
-    'searching'
-  );
+  const [userCoords, setUserCoords] = useState<[number, number] | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<
+    'searching' | 'calibrating' | 'ready' | 'denied' | 'unavailable'
+  >('searching');
   const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(null);
-  const [isSimulatedArrival, setIsSimulatedArrival] = useState<boolean>(false);
   const [hasCelebratedArrival, setHasCelebratedArrival] = useState<boolean>(false);
 
-  const distanceMeters = calculateHaversineDistanceMeters(
-    userCoords[0],
-    userCoords[1],
-    targetCoords[0],
-    targetCoords[1]
-  );
-  const effectiveGeofenceRadius =
-    GEOFENCE_RADIUS_METERS +
-    (!isSimulatedArrival && gpsAccuracyMeters && gpsAccuracyMeters > 15
-      ? Math.min(Math.round(gpsAccuracyMeters * 0.5), 30)
-      : 0);
-  const baseDistanceETA = formatDistanceETA(distanceMeters);
-  const isInsideGeofence = distanceMeters <= effectiveGeofenceRadius;
-  const distanceETA = isInsideGeofence
-    ? { ...baseDistanceETA, etaLabel: '¡Estás en el punto!', isInside: true }
-    : baseDistanceETA;
+  const hasValidUserCoords =
+    userCoords !== null &&
+    Number.isFinite(userCoords[0]) &&
+    Number.isFinite(userCoords[1]) &&
+    userCoords[0] >= -90 &&
+    userCoords[0] <= 90 &&
+    userCoords[1] >= -180 &&
+    userCoords[1] <= 180;
+
+  const hasReliableGpsFix = gpsStatus === 'ready' && hasValidUserCoords;
+
+  const distanceMeters: number | null = hasReliableGpsFix
+    ? calculateHaversineDistanceMeters(
+        userCoords[0],
+        userCoords[1],
+        targetCoords[0],
+        targetCoords[1]
+      )
+    : null;
+
+  const isInsideGeofence =
+    hasReliableGpsFix &&
+    userCoords !== null &&
+    typeof distanceMeters === 'number' &&
+    !Number.isNaN(distanceMeters) &&
+    distanceMeters <= GEOFENCE_RADIUS_METERS;
+
+  const distanceETA =
+    gpsStatus === 'calibrating'
+      ? {
+          distanceLabel: 'Calibrando GPS',
+          etaLabel: 'Calibrando precisión GPS...',
+          isInside: false,
+        }
+      : distanceMeters === null
+      ? {
+          distanceLabel: 'Esperando GPS',
+          etaLabel: 'Esperando señal GPS...',
+          isInside: false,
+        }
+      : isInsideGeofence
+      ? {
+          ...formatDistanceETA(distanceMeters),
+          etaLabel: '¡Estás en el punto!',
+          isInside: true,
+        }
+      : formatDistanceETA(distanceMeters);
 
   // Leaflet map refs & layers
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -272,7 +324,6 @@ export default function App() {
   const geofenceCircleRef = useRef<L.Circle | null>(null);
   const polylineRef = useRef<L.Polyline | null>(null);
   const otherMarkersRef = useRef<Record<string, L.Marker>>({});
-  const simMarkersRef = useRef<L.Marker[]>([]);
   const watchIdRef = useRef<number | null>(null);
 
   // Telemetry, picker & toast refs
@@ -280,6 +331,8 @@ export default function App() {
   const lastTelemetrySyncAtRef = useRef<number>(0);
   const lastSyncedCoordsRef = useRef<[number, number] | null>(null);
   const telemetryInFlightRef = useRef<boolean>(false);
+  const hasFreshWatchFixRef = useRef<boolean>(false);
+  const targetCoordsRef = useRef<[number, number]>(targetCoords);
   const isSelectingLocationModeRef = useRef<boolean>(false);
   const prevParticipantStatusRef = useRef<Record<string, string>>({});
   const participantsInitializedRef = useRef<boolean>(false);
@@ -300,6 +353,10 @@ export default function App() {
   useEffect(() => {
     isSelectingLocationModeRef.current = isSelectingLocationMode;
   }, [isSelectingLocationMode]);
+
+  useEffect(() => {
+    targetCoordsRef.current = targetCoords;
+  }, [targetCoords]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -455,14 +512,39 @@ export default function App() {
   };
 
   // ========================================
-  // GPS REAL + RECUPERACIÓN EN PRIMER PLANO
+  // GPS REAL ESTRICTO (ALTA PRECISIÓN <= 100m, SIN CACHÉ)
   // ========================================
-  const applyGeoPosition = (position: GeolocationPosition) => {
-    const nextUser: [number, number] = [position.coords.latitude, position.coords.longitude];
+  const MAX_ALLOWED_GPS_ACCURACY_METERS = 100;
+  const STRICT_GEO_OPTIONS: PositionOptions = {
+    enableHighAccuracy: true,
+    maximumAge: 0,
+    timeout: 10000,
+  };
+
+  const applyGeoPosition = (position: GeolocationPosition, isFreshHighAccuracyFix = false): boolean => {
+    const { latitude, longitude, accuracy } = position.coords;
+    const validLatLng =
+      Number.isFinite(latitude) &&
+      Number.isFinite(longitude) &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      longitude >= -180 &&
+      longitude <= 180;
+    const validAccuracy = typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0;
+
+    // Ignorar lecturas de baja precisión (> 100m) y mantener calibración hasta lectura confiable
+    if (!validLatLng || !validAccuracy || accuracy > MAX_ALLOWED_GPS_ACCURACY_METERS) {
+      setGpsAccuracyMeters(validAccuracy ? Math.round(accuracy) : null);
+      setGpsStatus('calibrating');
+      return false;
+    }
+
+    const nextUser: [number, number] = [latitude, longitude];
+    if (isFreshHighAccuracyFix) {
+      hasFreshWatchFixRef.current = true;
+    }
     setUserCoords(nextUser);
-    setGpsAccuracyMeters(
-      Number.isFinite(position.coords.accuracy) ? Math.round(position.coords.accuracy) : null
-    );
+    setGpsAccuracyMeters(Math.round(accuracy));
     setGpsStatus('ready');
     if (
       !hasManuallyPickedLocationRef.current &&
@@ -471,104 +553,87 @@ export default function App() {
     ) {
       setTargetCoords(nextUser);
     }
+    return true;
+  };
+
+  const clearLocalGpsSignal = (nextStatus: 'denied' | 'unavailable' | 'searching') => {
+    hasFreshWatchFixRef.current = false;
+    setUserCoords(null);
+    setGpsAccuracyMeters(null);
+    setGpsStatus(nextStatus);
   };
 
   const refreshCurrentGps = (showFeedback = false) => {
-    if (isSimulatedArrival) return;
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-      setGpsStatus('unavailable');
+      clearLocalGpsSignal('unavailable');
       return;
     }
 
-    setGpsStatus((prev) => (prev === 'ready' ? 'ready' : 'searching'));
+    setGpsStatus((prev) => (prev === 'ready' || prev === 'calibrating' ? prev : 'searching'));
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        applyGeoPosition(position);
+        const accepted = applyGeoPosition(position, true);
         if (showFeedback) {
-          showToast('Ubicación GPS actualizada 🎯');
+          showToast(
+            accepted
+              ? 'Ubicación GPS verificada 🎯'
+              : 'Calibrando precisión GPS (esperando lectura ≤100m)...'
+          );
         }
       },
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
-          setGpsStatus('denied');
+          clearLocalGpsSignal('denied');
           if (showFeedback) {
             showToast('Activa el permiso de Ubicación en tu navegador para detectar tu llegada');
           }
-          return;
+        } else if (err.code === err.POSITION_UNAVAILABLE) {
+          clearLocalGpsSignal('unavailable');
+          if (showFeedback) {
+            showToast('Señal GPS no disponible en este momento');
+          }
+        } else {
+          clearLocalGpsSignal('searching');
+          if (showFeedback) {
+            showToast('Esperando señal GPS de alta precisión...');
+          }
         }
-        // Fallback de precisión estándar (ideal en interiores/celular)
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            applyGeoPosition(pos);
-            if (showFeedback) showToast('Ubicación actualizada 🎯');
-          },
-          (fallbackErr) => {
-            if (fallbackErr.code === fallbackErr.PERMISSION_DENIED) {
-              setGpsStatus('denied');
-            }
-          },
-          { enableHighAccuracy: false, timeout: 12000, maximumAge: 30000 }
-        );
       },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 3000 }
+      STRICT_GEO_OPTIONS
     );
   };
 
   useEffect(() => {
-    if (isSimulatedArrival) return;
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-      setGpsStatus('unavailable');
+      clearLocalGpsSignal('unavailable');
       return;
     }
 
     let cancelled = false;
-    let fallbackWatchId: number | null = null;
-
-    // 1. Lectura rápida inicial (Wi-Fi / red / GPS en caché reciente)
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        if (!cancelled) applyGeoPosition(position);
-      },
-      () => {
-        // El watcher continuo manejará la actualización
-      },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 30000 }
-    );
-
-    // 2. Watcher continuo de alta precisión con fallback automático si falla en interiores
-    const startFallbackWatch = () => {
-      if (cancelled || fallbackWatchId !== null) return;
-      fallbackWatchId = navigator.geolocation.watchPosition(
-        (position) => {
-          if (!cancelled) applyGeoPosition(position);
-        },
-        (err) => {
-          if (!cancelled && err.code === err.PERMISSION_DENIED) {
-            setGpsStatus('denied');
-          }
-        },
-        { enableHighAccuracy: false, timeout: 20000, maximumAge: 15000 }
-      );
-    };
 
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
-        if (!cancelled) applyGeoPosition(position);
+        if (!cancelled) {
+          applyGeoPosition(position, true);
+        }
       },
       (err) => {
         if (cancelled) return;
         if (err.code === err.PERMISSION_DENIED) {
-          setGpsStatus('denied');
+          clearLocalGpsSignal('denied');
+        } else if (err.code === err.POSITION_UNAVAILABLE) {
+          clearLocalGpsSignal('unavailable');
         } else {
-          startFallbackWatch();
+          // TIMEOUT u otra pérdida temporal de señal
+          clearLocalGpsSignal('searching');
         }
       },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 3000 }
+      STRICT_GEO_OPTIONS
     );
     watchIdRef.current = watchId;
 
-    // 3. Revalidar GPS al volver de WhatsApp o desbloquear el celular
+    // Revalidar GPS sin caché al volver de WhatsApp o desbloquear el celular
     const handleResume = () => {
       if (document.visibilityState === 'visible') {
         refreshCurrentGps(false);
@@ -580,15 +645,12 @@ export default function App() {
     return () => {
       cancelled = true;
       navigator.geolocation.clearWatch(watchId);
-      if (fallbackWatchId !== null) {
-        navigator.geolocation.clearWatch(fallbackWatchId);
-      }
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('focus', handleResume);
     };
-  }, [isSimulatedArrival]);
+  }, []);
 
-  // Trigger automático de Check-in al cruzar el perímetro
+  // Trigger automático de Check-in al cruzar el perímetro real (<= 50m)
   useEffect(() => {
     if (isInsideGeofence && !hasCelebratedArrival) {
       setHasCelebratedArrival(true);
@@ -609,50 +671,6 @@ export default function App() {
       setHasCelebratedArrival(false);
     }
   }, [isInsideGeofence, hasCelebratedArrival]);
-
-  const toggleSimulateArrival = () => {
-    if (!isSimulatedArrival) {
-      const simCoords: [number, number] = [targetCoords[0] + 0.00003, targetCoords[1] + 0.00003];
-      setIsSimulatedArrival(true);
-      setGpsAccuracyMeters(5);
-      setUserCoords(simCoords);
-
-      if (authUser && livePlanId && myParticipantRecord && livePlan?.status === 'active') {
-        const simDist = calculateHaversineDistanceMeters(
-          simCoords[0],
-          simCoords[1],
-          targetCoords[0],
-          targetCoords[1]
-        );
-        telemetryInFlightRef.current = true;
-        syncMyTelemetry({
-          planId: livePlanId,
-          uid: authUser.uid,
-          lat: simCoords[0],
-          lng: simCoords[1],
-          distanceMeters: simDist,
-          etaLabel: '¡Estás en el punto!',
-          isInside: true,
-        })
-          .then(() => {
-            lastSyncedCoordsRef.current = simCoords;
-            lastTelemetrySyncAtRef.current = Date.now();
-          })
-          .catch(() => {
-            setTelemetryRetryNonce((n) => n + 1);
-          })
-          .finally(() => {
-            telemetryInFlightRef.current = false;
-          });
-      }
-      showToast('📍 Llegada simulada en el punto');
-    } else {
-      const awayCoords: [number, number] = [targetCoords[0] - 0.0016, targetCoords[1] - 0.0013];
-      setIsSimulatedArrival(false);
-      setUserCoords(awayCoords);
-      showToast('Modo GPS real reactivado');
-    }
-  };
 
   // ========================================
   // RUTEO INICIAL POR URL
@@ -846,14 +864,16 @@ export default function App() {
       (participants) => {
         setLiveParticipants(participants);
 
-        // Detectar llegadas nuevas en tiempo real para notificar a todos en sala
+        // Detectar llegadas reales nuevas en tiempo real para notificar a todos en sala
         const nextMap: Record<string, string> = {};
         participants.forEach((p) => {
-          nextMap[p.uid] = p.status;
+          const validArrived =
+            isAtPoint(p, targetCoordsRef.current) && p.status === 'arrived';
+          nextMap[p.uid] = validArrived ? 'arrived' : 'on_the_way';
           const prevStatus = prevParticipantStatusRef.current[p.uid];
           if (
             participantsInitializedRef.current &&
-            p.status === 'arrived' &&
+            validArrived &&
             prevStatus !== 'arrived' &&
             p.uid !== authUser.uid
           ) {
@@ -895,7 +915,7 @@ export default function App() {
   }, [hasJoinedCurrentRoom]);
 
   // ========================================
-  // SINCRONIZACIÓN DE TELEMETRÍA GPS EN VIVO (RECONCILIACIÓN GARANTIZADA)
+  // SINCRONIZACIÓN DE TELEMETRÍA GPS REAL EN VIVO
   // ========================================
   useEffect(() => {
     if (!authUser || !livePlanId || !myParticipantRecord || livePlan?.status !== 'active') {
@@ -905,8 +925,83 @@ export default function App() {
       return;
     }
 
+    const docHasCoords = hasValidParticipantCoords(myParticipantRecord);
+    const hasResidualSessionState =
+      docHasCoords ||
+      myParticipantRecord.atPoint === true ||
+      myParticipantRecord.status === 'arrived' ||
+      myParticipantRecord.status === 'on_the_way';
+
+    // 1. Si aún no tenemos un watchPosition real en esta sesión, limpiar cualquier estado residual de sesiones previas
+    if (!hasFreshWatchFixRef.current) {
+      const pendingStatus =
+        gpsStatus === 'calibrating'
+          ? ('Calibrando precisión GPS...' as const)
+          : ('Esperando señal GPS...' as const);
+
+      if (hasResidualSessionState || myParticipantRecord.status !== pendingStatus) {
+        telemetryInFlightRef.current = true;
+        syncMyTelemetry({
+          planId: livePlanId,
+          uid: authUser.uid,
+          lat: null,
+          lng: null,
+          distanceMeters: null,
+          etaLabel: pendingStatus,
+          isInside: false,
+          pendingStatus,
+        })
+          .then(() => {
+            lastSyncedCoordsRef.current = null;
+            lastTelemetrySyncAtRef.current = Date.now();
+          })
+          .catch(() => {
+            // reintento en siguiente ciclo
+          })
+          .finally(() => {
+            telemetryInFlightRef.current = false;
+          });
+      }
+      return;
+    }
+
+    // 2. Si la lectura actual supera los 100m de precisión, NO actualizar coordenadas ni evaluar dentro de geocerca
+    if (gpsStatus === 'calibrating') {
+      return;
+    }
+
+    // 3. Si el usuario revocó permisos o perdió la señal GPS, limpiar coordenadas en Firestore a null
+    if (!hasReliableGpsFix || userCoords === null || distanceMeters === null) {
+      if (hasResidualSessionState) {
+        telemetryInFlightRef.current = true;
+        syncMyTelemetry({
+          planId: livePlanId,
+          uid: authUser.uid,
+          lat: null,
+          lng: null,
+          distanceMeters: null,
+          etaLabel: 'Esperando señal GPS...',
+          isInside: false,
+          pendingStatus: 'Esperando señal GPS...',
+        })
+          .then(() => {
+            lastSyncedCoordsRef.current = null;
+            lastTelemetrySyncAtRef.current = Date.now();
+          })
+          .catch(() => {
+            // reintento en siguiente ciclo
+          })
+          .finally(() => {
+            telemetryInFlightRef.current = false;
+          });
+      }
+      return;
+    }
+
     const expectedStatus = isInsideGeofence ? 'arrived' : 'on_the_way';
-    const statusMismatch = myParticipantRecord.status !== expectedStatus;
+    const statusMismatch =
+      myParticipantRecord.status !== expectedStatus ||
+      Boolean(myParticipantRecord.atPoint) !== isInsideGeofence;
     const now = Date.now();
     const elapsed = now - lastTelemetrySyncAtRef.current;
     const distMoved = lastSyncedCoordsRef.current
@@ -918,7 +1013,7 @@ export default function App() {
         )
       : 9999;
 
-    const shouldSync = statusMismatch || distMoved >= 12 || elapsed >= 4000;
+    const shouldSync = !docHasCoords || statusMismatch || distMoved >= 12 || elapsed >= 4000;
     if (!shouldSync) {
       return;
     }
@@ -958,6 +1053,8 @@ export default function App() {
     myParticipantRecord,
     livePlan?.status,
     userCoords,
+    hasReliableGpsFix,
+    gpsStatus,
     distanceMeters,
     distanceETA.etaLabel,
     isInsideGeofence,
@@ -1046,55 +1143,67 @@ export default function App() {
     // Ocultar el pin clásico mientras está activa la mira fija central
     targetMarkerRef.current.setOpacity(isSelectingLocationMode ? 0 : 1);
 
-    // 3. Marcador Neón del Usuario con ping
-    if (!userMarkerRef.current) {
-      const neonIcon = L.divIcon({
-        className: 'custom-neon-marker',
-        html: `
-          <div style="position: relative; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;">
-            <div style="position: absolute; width: 36px; height: 36px; border-radius: 50%; background: #CCFF00; opacity: 0.3; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-            <div style="position: absolute; width: 20px; height: 20px; border-radius: 50%; background: #CCFF00; border: 3px solid #0A0C0B; box-shadow: 0 0 12px #CCFF00;"></div>
-          </div>
-        `,
-        iconSize: [36, 36],
-        iconAnchor: [18, 18],
-      });
-      userMarkerRef.current = L.marker(userCoords, { icon: neonIcon })
-        .addTo(map)
-        .bindPopup(`
+    // 3. Marcador Neón del Usuario con ping (solo si tiene señal GPS real confiable <= 100m)
+    if (hasReliableGpsFix && userCoords !== null) {
+      if (!userMarkerRef.current) {
+        const neonIcon = L.divIcon({
+          className: 'custom-neon-marker',
+          html: `
+            <div style="position: relative; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;">
+              <div style="position: absolute; width: 36px; height: 36px; border-radius: 50%; background: #CCFF00; opacity: 0.3; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
+              <div style="position: absolute; width: 20px; height: 20px; border-radius: 50%; background: #CCFF00; border: 3px solid #0A0C0B; box-shadow: 0 0 12px #CCFF00;"></div>
+            </div>
+          `,
+          iconSize: [36, 36],
+          iconAnchor: [18, 18],
+        });
+        userMarkerRef.current = L.marker(userCoords, { icon: neonIcon })
+          .addTo(map)
+          .bindPopup(`
+            <div style="text-align: center; padding: 2px;">
+              <b style="color: #CCFF00; font-size: 13px;">Tú estás aquí ✨</b>
+              <p style="color: #8A9590; font-size: 11px; margin-top: 2px;">Distancia: ${distanceETA.distanceLabel}</p>
+            </div>
+          `);
+      } else {
+        userMarkerRef.current.setLatLng(userCoords);
+        userMarkerRef.current.setPopupContent(`
           <div style="text-align: center; padding: 2px;">
             <b style="color: #CCFF00; font-size: 13px;">Tú estás aquí ✨</b>
-            <p style="color: #8A9590; font-size: 11px; margin-top: 2px;">Distancia: ${distanceETA.distanceLabel}</p>
+            <p style="color: #8A9590; font-size: 11px; margin-top: 2px;">Distancia: ${distanceETA.distanceLabel} (${distanceETA.etaLabel})</p>
           </div>
         `);
-    } else {
-      userMarkerRef.current.setLatLng(userCoords);
-      userMarkerRef.current.setPopupContent(`
-        <div style="text-align: center; padding: 2px;">
-          <b style="color: #CCFF00; font-size: 13px;">Tú estás aquí ✨</b>
-          <p style="color: #8A9590; font-size: 11px; margin-top: 2px;">Distancia: ${distanceETA.distanceLabel} (${distanceETA.etaLabel})</p>
-        </div>
-      `);
-    }
-
-    // 4. Línea de proximidad discontinua (solo si está fuera de la geocerca)
-    if (!isInsideGeofence) {
-      if (!polylineRef.current) {
-        polylineRef.current = L.polyline([userCoords, targetCoords], {
-          color: '#CCFF00',
-          weight: 2,
-          dashArray: '5, 8',
-          opacity: 0.6,
-        }).addTo(map);
-      } else {
-        polylineRef.current.setLatLngs([userCoords, targetCoords]);
       }
-    } else if (polylineRef.current) {
-      map.removeLayer(polylineRef.current);
-      polylineRef.current = null;
+
+      // 4. Línea de proximidad discontinua (solo si está fuera de la geocerca)
+      if (!isInsideGeofence) {
+        if (!polylineRef.current) {
+          polylineRef.current = L.polyline([userCoords, targetCoords], {
+            color: '#CCFF00',
+            weight: 2,
+            dashArray: '5, 8',
+            opacity: 0.6,
+          }).addTo(map);
+        } else {
+          polylineRef.current.setLatLngs([userCoords, targetCoords]);
+        }
+      } else if (polylineRef.current) {
+        map.removeLayer(polylineRef.current);
+        polylineRef.current = null;
+      }
+    } else {
+      if (userMarkerRef.current) {
+        map.removeLayer(userMarkerRef.current);
+        userMarkerRef.current = null;
+      }
+      if (polylineRef.current) {
+        map.removeLayer(polylineRef.current);
+        polylineRef.current = null;
+      }
     }
   }, [
     userCoords,
+    hasReliableGpsFix,
     targetCoords,
     isInsideGeofence,
     isSelectingLocationMode,
@@ -1102,17 +1211,17 @@ export default function App() {
     distanceETA.etaLabel,
   ]);
 
-  // 5. Marcadores en vivo de otros participantes en la sala
+  // 5. Marcadores en vivo de otros participantes en la sala (solo quienes tienen GPS real válido)
   useEffect(() => {
     if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
 
     const activeOthers = livePlanId
-      ? liveParticipants.filter((p) => p.uid !== authUser?.uid)
+      ? liveParticipants.filter((p) => p.uid !== authUser?.uid && hasValidParticipantCoords(p))
       : [];
     const activeIds = new Set(activeOthers.map((p) => p.uid));
 
-    // Limpiar marcadores de participantes que salieron o de salas previas
+    // Limpiar marcadores de participantes que salieron, perdieron GPS o de salas previas
     Object.keys(otherMarkersRef.current).forEach((uid) => {
       if (!activeIds.has(uid)) {
         map.removeLayer(otherMarkersRef.current[uid]);
@@ -1121,15 +1230,18 @@ export default function App() {
     });
 
     activeOthers.forEach((p) => {
-      const arrived = p.status === 'arrived';
+      const pLat = p.lat as number;
+      const pLng = p.lng as number;
+      const realDist = calculateHaversineDistanceMeters(pLat, pLng, targetCoords[0], targetCoords[1]);
+      const arrived = isAtPoint(p, targetCoords);
       const safeName = escapeHtml(p.name);
       const safeAvatar = escapeHtml(p.avatar || '⚡');
       const safePulse = p.quickPulse ? escapeHtml(p.quickPulse) : '';
-      const distInfo = formatDistanceETA(p.distanceMeters);
+      const distInfo = formatDistanceETA(realDist);
       const borderColor = arrived ? '#CCFF00' : '#FFFFFF';
       const statusLine = arrived
         ? '📍 En el punto (Check-in ✅)'
-        : `🚀 A ${escapeHtml(distInfo.distanceLabel)} (${escapeHtml(p.etaLabel)})`;
+        : `🚀 A ${escapeHtml(distInfo.distanceLabel)} (${escapeHtml(distInfo.etaLabel)})`;
 
       const iconHtml = `
         <div style="display:flex; flex-direction:column; align-items:center; transform: translateY(-4px);">
@@ -1164,11 +1276,11 @@ export default function App() {
           iconSize: [70, 56],
           iconAnchor: [35, 28],
         });
-        otherMarkersRef.current[p.uid] = L.marker([p.lat, p.lng], { icon })
+        otherMarkersRef.current[p.uid] = L.marker([pLat, pLng], { icon })
           .addTo(map)
           .bindPopup(popupHtml);
       } else {
-        existingMarker.setLatLng([p.lat, p.lng]);
+        existingMarker.setLatLng([pLat, pLng]);
         existingMarker.setIcon(
           L.divIcon({
             className: 'custom-participant-marker',
@@ -1180,47 +1292,7 @@ export default function App() {
         existingMarker.setPopupContent(popupHtml);
       }
     });
-  }, [liveParticipants, authUser, livePlanId]);
-
-  // 6. Marcadores simulados dentro de la geocerca para pruebas del reto en Locales Aliados
-  useEffect(() => {
-    if (!mapInstanceRef.current) return;
-    const map = mapInstanceRef.current;
-
-    simMarkersRef.current.forEach((m) => map.removeLayer(m));
-    simMarkersRef.current = [];
-
-    if (!activeAllyVenue || simulatedFriendsCount <= 0 || isSelectingLocationMode) return;
-
-    const count = Math.min(simulatedFriendsCount, SIMULATED_ALLY_FRIENDS.length);
-    for (let i = 0; i < count; i++) {
-      const friend = SIMULATED_ALLY_FRIENDS[i];
-      const lat = targetCoords[0] + friend.dLat;
-      const lng = targetCoords[1] + friend.dLng;
-      const iconHtml = `
-        <div style="display:flex; flex-direction:column; align-items:center; transform: translateY(-4px);">
-          <div style="background:#0C1410; border:2px solid #00E676; border-radius:50%; width:34px; height:34px; display:flex; align-items:center; justify-content:center; font-size:16px; box-shadow:0 0 14px rgba(0,230,118,0.55);">
-            ${friend.avatar}
-          </div>
-          <span style="margin-top:2px; background:#06110B; color:#00E676; border:1px solid rgba(0,230,118,0.45); padding:1px 6px; border-radius:8px; font-size:10px; font-weight:800; white-space:nowrap;">
-            ${friend.name}
-          </span>
-        </div>
-      `;
-      const icon = L.divIcon({
-        className: 'custom-sim-friend-marker',
-        html: iconHtml,
-        iconSize: [64, 52],
-        iconAnchor: [32, 26],
-      });
-      const marker = L.marker([lat, lng], { icon })
-        .addTo(map)
-        .bindPopup(
-          `<div style="text-align:center; padding:2px;"><b style="color:#00E676;">${friend.avatar} ${friend.name}</b><p style="font-size:11px; color:#E6E8E7; margin-top:2px;">Dentro de geocerca 50m ✅</p></div>`
-        );
-      simMarkersRef.current.push(marker);
-    }
-  }, [activeAllyVenue, simulatedFriendsCount, targetCoords, isSelectingLocationMode]);
+  }, [liveParticipants, authUser, livePlanId, targetCoords]);
 
   // Motor de Mira Fija Central (estilo Uber/InDrive) y toque para centrar
   useEffect(() => {
@@ -1302,7 +1374,7 @@ export default function App() {
     const controller = new AbortController();
     setSearchingPlaces(true);
     const timer = window.setTimeout(async () => {
-      const results = await searchPlaces(trimmed, userCoords, controller.signal);
+      const results = await searchPlaces(trimmed, userCoords ?? undefined, controller.signal);
       if (!controller.signal.aborted) {
         setPlaceResults(results);
         setSearchingPlaces(false);
@@ -1354,16 +1426,34 @@ export default function App() {
     if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          const fresh: [number, number] = [pos.coords.latitude, pos.coords.longitude];
-          setUserCoords(fresh);
-          setGpsStatus('ready');
-          flyToCoords(fresh);
+          const accepted = applyGeoPosition(pos, true);
+          if (accepted) {
+            flyToCoords([pos.coords.latitude, pos.coords.longitude]);
+          } else {
+            showToast('Calibrando precisión GPS (lectura > 100m ignorada)...');
+          }
         },
-        () => flyToCoords(userCoords),
-        { enableHighAccuracy: true, timeout: 6000 }
+        (err) => {
+          if (err.code === err.PERMISSION_DENIED) {
+            clearLocalGpsSignal('denied');
+            showToast('Activa el permiso de Ubicación para centrar en tu GPS');
+          } else if (err.code === err.POSITION_UNAVAILABLE) {
+            clearLocalGpsSignal('unavailable');
+            showToast('Señal GPS no disponible en este dispositivo');
+          } else if (hasReliableGpsFix && userCoords) {
+            flyToCoords(userCoords);
+          } else {
+            clearLocalGpsSignal('searching');
+            showToast('Esperando señal GPS de alta precisión...');
+          }
+        },
+        STRICT_GEO_OPTIONS
       );
-    } else {
+    } else if (hasReliableGpsFix && userCoords) {
       flyToCoords(userCoords);
+    } else {
+      clearLocalGpsSignal('unavailable');
+      showToast('Geolocalización no disponible en este dispositivo');
     }
   };
 
@@ -1390,9 +1480,9 @@ export default function App() {
   };
 
   const goToCreatePlan = () => {
-    const anchor = gpsStatus === 'ready' ? userCoords : DEFAULT_MEETING_POINT;
+    const anchor = gpsStatus === 'ready' && userCoords ? userCoords : DEFAULT_MEETING_POINT;
     setAllyAnchorCoords(anchor);
-    if (!hasManuallyPickedLocationRef.current && gpsStatus === 'ready') {
+    if (!hasManuallyPickedLocationRef.current && gpsStatus === 'ready' && userCoords) {
       setTargetCoords(userCoords);
     }
     setIsAliasEditorOpen(false);
@@ -1517,7 +1607,6 @@ export default function App() {
       }
       setActivePlan(localPlanData);
       setActiveAllyId(activeVenue?.id || null);
-      setSimulatedFriendsCount(0);
       setConfirmingRedeem(false);
       hasCelebratedChallengeRef.current = false;
       setSharedWhenLabel(resolvedWhenLabel);
@@ -1606,12 +1695,17 @@ export default function App() {
         hostUid: activeUser.uid,
         hostName: hostAlias,
         hostAvatar: userAvatar || '⚡',
-        hostLat: userCoords[0],
-        hostLng: userCoords[1],
-        distanceMeters,
-        etaLabel: distanceETA.etaLabel,
-        isInside: isInsideGeofence,
+        hostLat: null,
+        hostLng: null,
+        distanceMeters: null,
+        etaLabel: 'Esperando señal GPS...',
+        isInside: false,
       });
+
+      hasFreshWatchFixRef.current = false;
+      lastSyncedCoordsRef.current = null;
+      lastTelemetrySyncAtRef.current = 0;
+      refreshCurrentGps(false);
 
       try {
         localStorage.setItem('planealo_active_plan', JSON.stringify(planData));
@@ -1622,7 +1716,6 @@ export default function App() {
 
       setActivePlan(planData);
       setActiveAllyId(activeVenue?.id || null);
-      setSimulatedFriendsCount(0);
       setConfirmingRedeem(false);
       hasCelebratedChallengeRef.current = false;
       setSharedWhenLabel(resolvedWhenLabel);
@@ -1746,16 +1839,13 @@ export default function App() {
         uid: activeUser.uid,
         name: cleanAlias,
         avatar: userAvatar || '🏃',
-        lat: userCoords[0],
-        lng: userCoords[1],
-        distanceMeters,
-        etaLabel: distanceETA.etaLabel,
-        isInside: isInsideGeofence,
       });
 
       setGuestJoined(true);
-      lastSyncedCoordsRef.current = [userCoords[0], userCoords[1]];
-      lastTelemetrySyncAtRef.current = Date.now();
+      hasFreshWatchFixRef.current = false;
+      lastSyncedCoordsRef.current = null;
+      lastTelemetrySyncAtRef.current = 0;
+      refreshCurrentGps(false);
 
       confetti({
         particleCount: 60,
@@ -1887,8 +1977,9 @@ export default function App() {
   }, [liveParticipants, resolvedAlias, userAvatar]);
 
   const arrivedCount = useMemo(
-    () => liveParticipants.filter((p) => p.status === 'arrived').length,
-    [liveParticipants]
+    () =>
+      liveParticipants.filter((p) => isParticipantArrivedInTarget(p, targetCoords)).length,
+    [liveParticipants, targetCoords]
   );
 
   // ========================================
@@ -1897,7 +1988,7 @@ export default function App() {
   const allyRequiredCount = activeAllyVenue?.requiredCount ?? 4;
   const realArrivedInZone = livePlanId ? arrivedCount : isInsideGeofence ? 1 : 0;
   const challengeArrivedCount = activeAllyVenue
-    ? Math.min(allyRequiredCount, realArrivedInZone + simulatedFriendsCount)
+    ? Math.min(allyRequiredCount, realArrivedInZone)
     : 0;
   const isChallengeUnlocked = Boolean(
     activeAllyVenue && challengeArrivedCount >= allyRequiredCount
@@ -1936,28 +2027,6 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [isChallengeUnlocked, activeAllyVenue]);
 
-  const handleSimulateAllyFriend = () => {
-    if (!activeAllyVenue) return;
-    const maxExtra = Math.max(0, allyRequiredCount - realArrivedInZone);
-    if (simulatedFriendsCount >= maxExtra) {
-      showToast('🎉 Ya están los 4/4 amigos dentro de la geocerca');
-      return;
-    }
-    const nextSim = simulatedFriendsCount + 1;
-    setSimulatedFriendsCount(nextSim);
-    const nextTotal = Math.min(allyRequiredCount, realArrivedInZone + nextSim);
-    if (nextTotal < allyRequiredCount) {
-      showToast(`📍 Amigo en zona (${nextTotal}/${allyRequiredCount})`);
-    }
-  };
-
-  const handleResetAllySimulation = () => {
-    setSimulatedFriendsCount(0);
-    setConfirmingRedeem(false);
-    hasCelebratedChallengeRef.current = false;
-    showToast('Simulación reiniciada (0 amigos extra)');
-  };
-
   const confirmAllyRedeem = async () => {
     if (!activeAllyVenue) return;
     setConfirmingRedeem(false);
@@ -1970,7 +2039,6 @@ export default function App() {
     });
     showToast(`✅ Beneficio canjeado en ${activeAllyVenue.name}`);
     setActiveAllyId(null);
-    setSimulatedFriendsCount(0);
 
     try {
       if (livePlanId && livePlan?.status === 'active' && isHostOfCurrentPlan) {
@@ -2349,23 +2417,6 @@ export default function App() {
                             {activeAllyVenue.emoji} {activeAllyVenue.name}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={handleResetAllySimulation}
-                          style={{
-                            background: 'rgba(255,255,255,0.06)',
-                            border: '1px solid rgba(255,255,255,0.12)',
-                            color: 'var(--text-gray)',
-                            borderRadius: '8px',
-                            padding: '4px 8px',
-                            fontSize: '0.68rem',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                          }}
-                          title="Reiniciar prueba"
-                        >
-                          Reiniciar
-                        </button>
                       </div>
 
                       <div
@@ -2534,35 +2585,6 @@ export default function App() {
                           amigos dentro de la geocerca de 50m
                         </span>
                       </div>
-
-                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                        <button
-                          type="button"
-                          className="challenge-sim-btn"
-                          onClick={handleSimulateAllyFriend}
-                        >
-                          Simular llegada de amigos (+1 en zona)
-                        </button>
-                        {simulatedFriendsCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleResetAllySimulation}
-                            style={{
-                              background: 'rgba(255,255,255,0.06)',
-                              border: '1px solid rgba(255,255,255,0.12)',
-                              color: 'var(--text-gray)',
-                              borderRadius: '10px',
-                              padding: '7px 9px',
-                              fontSize: '0.7rem',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            Reset
-                          </button>
-                        )}
-                      </div>
                     </div>
                   )
                 )}
@@ -2574,7 +2596,7 @@ export default function App() {
                       className="radar-pulse-dot"
                       style={{
                         backgroundColor:
-                          gpsStatus === 'denied'
+                          gpsStatus === 'denied' || gpsStatus === 'unavailable'
                             ? '#ff6b6b'
                             : isInsideGeofence
                             ? '#CCFF00'
@@ -2586,7 +2608,7 @@ export default function App() {
                         style={{
                           fontWeight: 800,
                           color:
-                            gpsStatus === 'denied'
+                            gpsStatus === 'denied' || gpsStatus === 'unavailable'
                               ? '#ff8585'
                               : isInsideGeofence
                               ? '#CCFF00'
@@ -2597,26 +2619,35 @@ export default function App() {
                       >
                         {gpsStatus === 'denied'
                           ? '⚠️ GPS SIN PERMISO EN NAVEGADOR'
+                          : gpsStatus === 'unavailable'
+                          ? '⚠️ GPS NO DISPONIBLE'
+                          : gpsStatus === 'calibrating'
+                          ? 'RADAR GPS: CALIBRANDO PRECISIÓN...'
+                          : !hasReliableGpsFix
+                          ? 'RADAR GPS: ESPERANDO SEÑAL...'
                           : isInsideGeofence
-                          ? '📍 DENTRO DEL PERÍMETRO (<50m)'
+                          ? '📍 DENTRO DEL PERÍMETRO (≤50m)'
                           : `RADAR GPS: A ${distanceETA.distanceLabel}`}
                       </span>
                       <span style={{ fontSize: '0.7rem', color: 'var(--text-gray)' }}>
                         {gpsStatus === 'denied'
                           ? 'Activa Ubicación para check-in automático'
+                          : gpsStatus === 'unavailable'
+                          ? 'Tu navegador no reporta geolocalización'
+                          : gpsStatus === 'calibrating'
+                          ? `Calibrando precisión GPS...${
+                              gpsAccuracyMeters ? ` (±${gpsAccuracyMeters}m > 100m)` : ''
+                            }`
+                          : !hasReliableGpsFix
+                          ? 'Obteniendo coordenadas reales · Geocerca 50m'
                           : isInsideGeofence
                           ? '✅ Check-in automático confirmado'
-                          : gpsStatus === 'searching' && !isSimulatedArrival
-                          ? 'Buscando señal GPS precisa...'
                           : `${distanceETA.etaLabel} · Geocerca 50m${
                               gpsAccuracyMeters ? ` (±${gpsAccuracyMeters}m)` : ''
                             }`}
                       </span>
                     </div>
                   </div>
-                  <button className="radar-btn-sim" onClick={toggleSimulateArrival}>
-                    {isSimulatedArrival ? 'GPS Real' : 'Simular Llegada'}
-                  </button>
                 </div>
               </>
             )}
@@ -3346,36 +3377,41 @@ export default function App() {
                   }}
                 >
                   <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-white)' }}>
-                    {myParticipantRecord?.status === 'arrived'
+                    {isAtPoint(myParticipantRecord, targetCoords)
                       ? '📍 ¡Llegada confirmada en vivo!'
                       : '⚡ Pulso rápido (1 toque)'}
                   </span>
                   <div style={{ display: 'flex', gap: '6px' }}>
-                    {!isSimulatedArrival && (
-                      <button
-                        type="button"
-                        className="radar-btn-sim"
-                        onClick={() => refreshCurrentGps(true)}
-                        title="Actualizar posición GPS ahora"
-                      >
-                        🔄 GPS
-                      </button>
-                    )}
                     <button
                       type="button"
                       className="radar-btn-sim"
-                      onClick={toggleSimulateArrival}
+                      onClick={() => refreshCurrentGps(true)}
+                      title="Actualizar posición GPS ahora"
                     >
-                      {isSimulatedArrival ? 'GPS Real' : 'Simular Llegada'}
+                      🔄 GPS
                     </button>
                   </div>
                 </div>
-                {gpsStatus === 'denied' && !isSimulatedArrival && (
+                {(gpsStatus === 'denied' || gpsStatus === 'unavailable') && (
                   <p style={{ fontSize: '0.74rem', color: '#ff9b9b', marginBottom: '8px' }}>
-                    ⚠️ El navegador bloqueó tu ubicación GPS. Permite Ubicación o usa "Simular Llegada".
+                    ⚠️{' '}
+                    {gpsStatus === 'denied'
+                      ? 'El navegador bloqueó tu ubicación GPS. Activa los permisos de Ubicación para registrar tu llegada.'
+                      : 'Este dispositivo no reporta señal GPS disponible.'}
                   </p>
                 )}
-                {gpsStatus !== 'denied' && !isSimulatedArrival && myParticipantRecord?.status !== 'arrived' && (
+                {gpsStatus === 'calibrating' && (
+                  <p style={{ fontSize: '0.73rem', color: 'var(--text-gray)', marginBottom: '8px' }}>
+                    📡 Calibrando precisión GPS...
+                    {gpsAccuracyMeters ? ` (lectura actual ±${gpsAccuracyMeters}m > 100m, ignorada)` : ''}
+                  </p>
+                )}
+                {gpsStatus === 'searching' && (
+                  <p style={{ fontSize: '0.73rem', color: 'var(--text-gray)', marginBottom: '8px' }}>
+                    ⏳ Esperando señal GPS de tu dispositivo para calcular distancia al punto...
+                  </p>
+                )}
+                {hasReliableGpsFix && !isAtPoint(myParticipantRecord, targetCoords) && (
                   <p style={{ fontSize: '0.73rem', color: 'var(--text-gray)', marginBottom: '8px' }}>
                     Distancia actual al punto: <b style={{ color: 'var(--text-white)' }}>{distanceETA.distanceLabel}</b>
                     {gpsAccuracyMeters ? ` (precisión ±${gpsAccuracyMeters}m)` : ''} — Check-in automático al entrar en 50m.
@@ -3437,8 +3473,21 @@ export default function App() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 {liveParticipants.map((p) => {
                   const isMe = p.uid === authUser?.uid;
-                  const arrived = p.status === 'arrived';
-                  const pDist = formatDistanceETA(p.distanceMeters);
+                  const hasCoords = hasValidParticipantCoords(p);
+                  const realDist = hasCoords
+                    ? calculateHaversineDistanceMeters(
+                        p.lat as number,
+                        p.lng as number,
+                        targetCoords[0],
+                        targetCoords[1]
+                      )
+                    : null;
+                  const arrived = isAtPoint(p, targetCoords);
+                  const pDist = realDist !== null ? formatDistanceETA(realDist) : null;
+                  const pendingLabel =
+                    p.status === 'Calibrando precisión GPS...'
+                      ? 'Calibrando precisión GPS...'
+                      : 'Esperando señal GPS...';
                   return (
                     <div key={p.uid} className={`participant-row ${isMe ? 'is-me' : ''}`}>
                       <div style={{ minWidth: 0 }}>
@@ -3494,12 +3543,20 @@ export default function App() {
                         style={{
                           fontSize: '0.78rem',
                           fontWeight: 700,
-                          color: arrived ? '#CCFF00' : '#ff9f68',
+                          color: !hasCoords
+                            ? 'var(--text-gray)'
+                            : arrived
+                            ? '#CCFF00'
+                            : '#ff9f68',
                           textAlign: 'right',
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {arrived ? '📍 En el punto ✅' : `🚀 A ${pDist.distanceLabel}`}
+                        {!hasCoords
+                          ? pendingLabel
+                          : arrived
+                          ? '📍 En el punto ✅'
+                          : `🚀 A ${pDist?.distanceLabel}`}
                       </span>
                     </div>
                   );
