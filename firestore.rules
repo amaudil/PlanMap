@@ -58,15 +58,29 @@ service cloud.firestore {
     // =========================================================
     function isValidPlan(data) {
       return data.keys().hasAll([
-          'title', 'vibe', 'targetLat', 'targetLng',
-          'hostId', 'hostName', 'status', 'createdAt', 'updatedAt'
+          'title', 'vibe', 'scheduledTime', 'mode', 'allyId',
+          'targetLat', 'targetLng', 'hostId', 'hostName',
+          'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'title', 'vibe', 'targetLat', 'targetLng',
-          'hostId', 'hostName', 'status', 'createdAt', 'updatedAt'
+          'title', 'vibe', 'scheduledTime', 'mode', 'allyId',
+          'targetLat', 'targetLng', 'hostId', 'hostName',
+          'status', 'createdAt', 'updatedAt'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
         && data.vibe is string && data.vibe.size() >= 1 && data.vibe.size() <= 40
+        && data.scheduledTime is string && data.scheduledTime.size() >= 1 && data.scheduledTime.size() <= 32
+        && data.mode is string && data.mode in ['free', 'ally']
+        && (
+          (data.mode == 'free' && data.allyId == null)
+          || (
+            data.mode == 'ally'
+            && data.allyId is string
+            && data.allyId.size() >= 1
+            && data.allyId.size() <= 40
+            && data.allyId.matches('^[a-zA-Z0-9_\\-]+$')
+          )
+        )
         && isValidLat(data.targetLat)
         && isValidLng(data.targetLng)
         && isValidId(data.hostId)

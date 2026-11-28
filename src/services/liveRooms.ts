@@ -14,10 +14,15 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { calculateHaversineDistanceMeters } from '../utils/geofencing';
 
+export type PlanLocationMode = 'free' | 'ally';
+
 export interface LivePlanDoc {
   id: string;
   title: string;
   vibe: string;
+  scheduledTime?: string;
+  mode?: PlanLocationMode;
+  allyId?: string | null;
   targetLat: number;
   targetLng: number;
   hostId: string;
@@ -55,6 +60,8 @@ export interface LiveParticipantDoc {
 // =========================================================
 const MAX_TITLE_LEN = 100;
 const MAX_VIBE_LEN = 40;
+const MAX_SCHEDULED_TIME_LEN = 32;
+const MAX_ALLY_ID_LEN = 40;
 const MAX_HOST_NAME_LEN = 50;
 const MAX_PARTICIPANT_NAME_LEN = 40;
 const MAX_AVATAR_LEN = 12;
@@ -195,6 +202,9 @@ export async function createLivePlanRoom(params: {
   planId: string;
   title: string;
   vibe: string;
+  scheduledTime: string;
+  mode: PlanLocationMode;
+  allyId: string | null;
   targetLat: number;
   targetLng: number;
   hostUid: string;
@@ -212,6 +222,10 @@ export async function createLivePlanRoom(params: {
 
   const cleanTitle = clampStr(params.title, MAX_TITLE_LEN, 'Plan en grupo');
   const cleanVibe = clampStr(params.vibe, MAX_VIBE_LEN, '☕ Chill');
+  const cleanScheduledTime = clampStr(params.scheduledTime, MAX_SCHEDULED_TIME_LEN, 'Ahora');
+  const rawAllyId = (params.allyId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_ALLY_ID_LEN);
+  const cleanMode: PlanLocationMode = params.mode === 'ally' && rawAllyId ? 'ally' : 'free';
+  const cleanAllyId = cleanMode === 'ally' ? rawAllyId : null;
   const cleanHostName = clampStr(params.hostName, MAX_HOST_NAME_LEN, 'Anfitrión');
   const cleanParticipantName = clampStr(params.hostName, MAX_PARTICIPANT_NAME_LEN, 'Anfitrión');
   const cleanAvatar = clampStr(params.hostAvatar, MAX_AVATAR_LEN, '⚡');
@@ -231,6 +245,9 @@ export async function createLivePlanRoom(params: {
     batch.set(planRef, {
       title: cleanTitle,
       vibe: cleanVibe,
+      scheduledTime: cleanScheduledTime,
+      mode: cleanMode,
+      allyId: cleanAllyId,
       targetLat: clampTargetLat(params.targetLat),
       targetLng: clampTargetLng(params.targetLng),
       hostId: hostUid,

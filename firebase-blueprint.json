@@ -17,6 +17,24 @@
           "minLength": 1,
           "maxLength": 40
         },
+        "scheduledTime": {
+          "type": "string",
+          "description": "Hora exacta fija calculada al crear el plan (ej. 8:45 PM)",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "mode": {
+          "type": "string",
+          "description": "Modo de punto de encuentro elegido",
+          "enum": ["free", "ally"]
+        },
+        "allyId": {
+          "type": "string",
+          "description": "ID del local aliado cuando mode es ally (null en Punto Libre)",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "targetLat": {
           "type": "number",
           "description": "Latitud del punto de encuentro"
@@ -57,6 +75,9 @@
       "required": [
         "title",
         "vibe",
+        "scheduledTime",
+        "mode",
+        "allyId",
         "targetLat",
         "targetLng",
         "hostId",

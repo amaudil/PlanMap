@@ -51,9 +51,46 @@ interface PlanData {
   title: string;
   vibe: string;
   when?: string;
+  mode?: LocationMode;
   allyId?: string;
   lat?: number;
   lng?: number;
+}
+
+function buildShortRoomUrl(planId: string): string {
+  const origin =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : 'https://planealo-aqui.netlify.app';
+  return `${origin}/?id=${encodeURIComponent(planId)}`;
+}
+
+function formatClock12h(date: Date): string {
+  const hours24 = date.getHours();
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 || 12;
+  return `${hours12}:${minutes} ${period}`;
+}
+
+function computeExactPlanTimeLabel(
+  whenOption: WhenOption,
+  customTime: string,
+  now: Date = new Date()
+): string {
+  if (whenOption === 'now') {
+    return formatClock12h(now);
+  }
+  if (whenOption === '30m') {
+    return formatClock12h(new Date(now.getTime() + 30 * 60 * 1000));
+  }
+  const match = /^(\d{1,2}):(\d{2})$/.exec((customTime || '').trim());
+  if (match) {
+    const targetDate = new Date(now);
+    targetDate.setHours(Number(match[1]), Number(match[2]), 0, 0);
+    return formatClock12h(targetDate);
+  }
+  return formatClock12h(now);
 }
 
 const VIBE_OPTIONS = [
@@ -201,13 +238,16 @@ export default function App() {
     return null;
   });
   const [inviteUrl, setInviteUrl] = useState<string>(() => {
-    const host =
-      typeof window !== 'undefined' && window.location.host
-        ? window.location.host
-        : 'planealo-aqui.netlify.app';
-    return `https://${host}/?t=${encodeURIComponent(
-      'Plan en grupo'
-    )}&v=${encodeURIComponent('☕ Chill')}`;
+    if (typeof window !== 'undefined') {
+      const idParam = new URLSearchParams(window.location.search).get('id');
+      if (idParam) {
+        return buildShortRoomUrl(idParam);
+      }
+      if (window.location.origin) {
+        return `${window.location.origin}/`;
+      }
+    }
+    return 'https://planealo-aqui.netlify.app/';
   });
   const [postalTitle, setPostalTitle] = useState<string>('Recuerdo en Grupo');
   const [currentStyle, setCurrentStyle] = useState<'postal' | 'collage' | 'meme'>('postal');
@@ -217,7 +257,7 @@ export default function App() {
   const resolvedWhenLabel = useMemo(() => {
     if (whenOption === 'now') return 'Ahora mismo';
     if (whenOption === '30m') return 'En 30 min';
-    return customTime ? `Hoy ${customTime}` : 'Hora por definir';
+    return customTime ? computeExactPlanTimeLabel('custom', customTime) : 'Hora por definir';
   }, [whenOption, customTime]);
 
   const selectedAllyVenue = useMemo(() => getAllyVenueById(selectedAllyId), [selectedAllyId]);
@@ -688,13 +728,15 @@ export default function App() {
     const lngParam = urlParams.get('lng');
     const planParam = urlParams.get('plan');
     const seenWelcome = localStorage.getItem('planealo_onboarding_seen');
-    const currentDomain = window.location.host || 'planealo-aqui.netlify.app';
+    const origin = window.location.origin || 'https://planealo-aqui.netlify.app';
     const decodedWhen = whenParam ? decodeURIComponent(whenParam) : null;
     if (decodedWhen) {
       setSharedWhenLabel(decodedWhen);
     }
     if (allyParam) {
+      setLocationMode('ally');
       setActiveAllyId(allyParam);
+      setSelectedAllyId(allyParam);
     }
 
     if (latParam && lngParam) {
@@ -708,11 +750,14 @@ export default function App() {
 
     const whenQuery = decodedWhen ? `&w=${encodeURIComponent(decodedWhen)}` : '';
     const allyQuery = allyParam ? `&ally=${encodeURIComponent(allyParam)}` : '';
-    const whenDisplay = decodedWhen ? ` · ${decodedWhen}` : '';
+    const whenDisplay = decodedWhen ? ` · 🕒 ${decodedWhen}` : '';
 
     if (idParam) {
       setLivePlanId(idParam);
       setIsGuestMode(true);
+      setInviteUrl(buildShortRoomUrl(idParam));
+
+      // Respaldo silencioso para enlaces antiguos con parámetros inline mientras Firestore sincroniza
       if (titleParam || vibeParam) {
         const decodedTitle = titleParam ? decodeURIComponent(titleParam) : 'Plan en grupo';
         const decodedVibe = vibeParam ? decodeURIComponent(vibeParam) : '☕ Chill';
@@ -720,21 +765,12 @@ export default function App() {
         setSelectedVibeText(decodedVibe);
         setInviteSubtitle(`Vibe: ${decodedVibe}${whenDisplay} · ${decodedTitle}`);
         setPostalTitle(decodedTitle);
-        const lat = latParam || targetCoords[0].toFixed(5);
-        const lng = lngParam || targetCoords[1].toFixed(5);
-        setInviteUrl(
-          `https://${currentDomain}/?id=${encodeURIComponent(idParam)}&t=${encodeURIComponent(
-            decodedTitle
-          )}&v=${encodeURIComponent(decodedVibe)}${whenQuery}${allyQuery}&lat=${lat}&lng=${lng}`
-        );
       } else {
-        setInviteUrl(
-          `https://${currentDomain}/?id=${encodeURIComponent(idParam)}${whenQuery}${allyQuery}`
-        );
         setInviteSubtitle('Conectando con la sala en vivo...');
       }
       switchView('view-invite');
     } else if (titleParam || vibeParam) {
+      // Respaldo silencioso para enlaces antiguos sin ?id=
       const decodedTitle = titleParam ? decodeURIComponent(titleParam) : 'Plan en grupo';
       const decodedVibe = vibeParam ? decodeURIComponent(vibeParam) : '☕ Chill';
       setPlanTitle(decodedTitle);
@@ -745,7 +781,7 @@ export default function App() {
       const lat = latParam || targetCoords[0].toFixed(5);
       const lng = lngParam || targetCoords[1].toFixed(5);
       setInviteUrl(
-        `https://${currentDomain}/?t=${encodeURIComponent(decodedTitle)}&v=${encodeURIComponent(
+        `${origin}/?t=${encodeURIComponent(decodedTitle)}&v=${encodeURIComponent(
           decodedVibe
         )}${whenQuery}${allyQuery}&lat=${lat}&lng=${lng}`
       );
@@ -795,19 +831,44 @@ export default function App() {
         setLivePlan(plan);
         setPlanTitle(plan.title);
         setSelectedVibeText(plan.vibe);
+
         const urlParamsNow = new URLSearchParams(window.location.search);
         const urlWhen = urlParamsNow.get('w');
         const urlAlly = urlParamsNow.get('ally');
-        const activeWhen = urlWhen
-          ? decodeURIComponent(urlWhen)
-          : sharedWhenLabel || activePlan?.when || null;
-        const resolvedAlly = urlAlly || activeAllyId || activePlan?.allyId || null;
-        if (resolvedAlly && resolvedAlly !== activeAllyId) {
-          setActiveAllyId(resolvedAlly);
+
+        // Fuente de verdad en Firestore (con respaldo silencioso solo para salas antiguas)
+        const activeWhen =
+          plan.scheduledTime ||
+          (urlWhen ? decodeURIComponent(urlWhen) : null) ||
+          sharedWhenLabel ||
+          activePlan?.when ||
+          null;
+
+        const resolvedMode: LocationMode =
+          plan.mode === 'ally'
+            ? 'ally'
+            : plan.mode === 'free'
+            ? 'free'
+            : plan.allyId || urlAlly || activePlan?.allyId
+            ? 'ally'
+            : 'free';
+
+        const resolvedAlly =
+          resolvedMode === 'ally'
+            ? plan.allyId || urlAlly || activePlan?.allyId || null
+            : null;
+
+        setLocationMode(resolvedMode);
+        setActiveAllyId(resolvedAlly);
+        setSelectedAllyId(resolvedAlly);
+        if (activeWhen) {
+          setSharedWhenLabel(activeWhen);
         }
-        const whenPart = activeWhen ? ` · ${activeWhen}` : '';
+
+        const whenPart = activeWhen ? ` · 🕒 ${activeWhen}` : '';
         setInviteSubtitle(`Vibe: ${plan.vibe}${whenPart} · ${plan.title}`);
         setPostalTitle(plan.title);
+        hasManuallyPickedLocationRef.current = true;
         setTargetCoords([plan.targetLat, plan.targetLng]);
 
         if (plan.status === 'active') {
@@ -815,6 +876,7 @@ export default function App() {
             title: plan.title,
             vibe: plan.vibe,
             when: activeWhen || undefined,
+            mode: resolvedMode,
             allyId: resolvedAlly || undefined,
             lat: plan.targetLat,
             lng: plan.targetLng,
@@ -830,17 +892,7 @@ export default function App() {
           setActivePlan(null);
         }
 
-        const currentDomain =
-          (typeof window !== 'undefined' && window.location.host) || 'planealo-aqui.netlify.app';
-        const whenQuery = activeWhen ? `&w=${encodeURIComponent(activeWhen)}` : '';
-        const allyQuery = resolvedAlly ? `&ally=${encodeURIComponent(resolvedAlly)}` : '';
-        setInviteUrl(
-          `https://${currentDomain}/?id=${encodeURIComponent(plan.id)}&t=${encodeURIComponent(
-            plan.title
-          )}&v=${encodeURIComponent(plan.vibe)}${whenQuery}${allyQuery}&lat=${plan.targetLat.toFixed(
-            5
-          )}&lng=${plan.targetLng.toFixed(5)}`
-        );
+        setInviteUrl(buildShortRoomUrl(plan.id));
 
         if (
           mapInstanceRef.current &&
@@ -1589,13 +1641,16 @@ export default function App() {
     }
 
     const activeVenue = locationMode === 'ally' ? selectedAllyVenue : null;
+    const planMode: LocationMode = activeVenue ? 'ally' : 'free';
     const title = planTitle.trim() || (activeVenue ? `Reto en ${activeVenue.name}` : 'Plan en grupo');
+    const exactScheduledTime = computeExactPlanTimeLabel(whenOption, customTime, new Date());
 
     const activateLocalAllyPrototype = () => {
       const localPlanData: PlanData = {
         title,
         vibe: selectedVibeText,
-        when: resolvedWhenLabel,
+        when: exactScheduledTime,
+        mode: planMode,
         allyId: activeVenue?.id,
         lat: targetCoords[0],
         lng: targetCoords[1],
@@ -1609,20 +1664,20 @@ export default function App() {
       setActiveAllyId(activeVenue?.id || null);
       setConfirmingRedeem(false);
       hasCelebratedChallengeRef.current = false;
-      setSharedWhenLabel(resolvedWhenLabel);
+      setSharedWhenLabel(exactScheduledTime);
       setIsGuestMode(false);
-      setInviteSubtitle(`Vibe: ${selectedVibeText} · ${resolvedWhenLabel} · ${title}`);
+      setInviteSubtitle(`Vibe: ${selectedVibeText} · 🕒 ${exactScheduledTime} · ${title}`);
       setPostalTitle(activeVenue ? `${activeVenue.name} · ${title}` : title);
 
-      const currentDomain =
-        (typeof window !== 'undefined' && window.location.host) || 'planealo-aqui.netlify.app';
+      const origin =
+        (typeof window !== 'undefined' && window.location.origin) || 'https://planealo-aqui.netlify.app';
       const lat = targetCoords[0].toFixed(5);
       const lng = targetCoords[1].toFixed(5);
       const allyQuery = activeVenue ? `&ally=${encodeURIComponent(activeVenue.id)}` : '';
       setInviteUrl(
-        `https://${currentDomain}/?t=${encodeURIComponent(title)}&v=${encodeURIComponent(
+        `${origin}/?t=${encodeURIComponent(title)}&v=${encodeURIComponent(
           selectedVibeText
-        )}&w=${encodeURIComponent(resolvedWhenLabel)}${allyQuery}&lat=${lat}&lng=${lng}`
+        )}&w=${encodeURIComponent(exactScheduledTime)}${allyQuery}&lat=${lat}&lng=${lng}`
       );
       setAuthError(null);
       setRoomError(null);
@@ -1675,10 +1730,12 @@ export default function App() {
     }
 
     const newPlanId = generateSafePlanId();
+    const confirmedTime = computeExactPlanTimeLabel(whenOption, customTime, new Date());
     const planData: PlanData = {
       title,
       vibe: selectedVibeText,
-      when: resolvedWhenLabel,
+      when: confirmedTime,
+      mode: planMode,
       allyId: activeVenue?.id,
       lat: targetCoords[0],
       lng: targetCoords[1],
@@ -1690,6 +1747,9 @@ export default function App() {
         planId: newPlanId,
         title,
         vibe: selectedVibeText,
+        scheduledTime: confirmedTime,
+        mode: planMode,
+        allyId: activeVenue?.id ?? null,
         targetLat: targetCoords[0],
         targetLng: targetCoords[1],
         hostUid: activeUser.uid,
@@ -1718,23 +1778,13 @@ export default function App() {
       setActiveAllyId(activeVenue?.id || null);
       setConfirmingRedeem(false);
       hasCelebratedChallengeRef.current = false;
-      setSharedWhenLabel(resolvedWhenLabel);
+      setSharedWhenLabel(confirmedTime);
       setLivePlanId(newPlanId);
       setIsGuestMode(false);
-      setInviteSubtitle(`Vibe: ${selectedVibeText} · ${resolvedWhenLabel} · ${title}`);
+      setInviteSubtitle(`Vibe: ${selectedVibeText} · 🕒 ${confirmedTime} · ${title}`);
       setPostalTitle(activeVenue ? `${activeVenue.name} · ${title}` : title);
 
-      const currentDomain =
-        (typeof window !== 'undefined' && window.location.host) || 'planealo-aqui.netlify.app';
-      const lat = targetCoords[0].toFixed(5);
-      const lng = targetCoords[1].toFixed(5);
-      const allyQuery = activeVenue ? `&ally=${encodeURIComponent(activeVenue.id)}` : '';
-      const fullInviteUrl = `https://${currentDomain}/?id=${encodeURIComponent(
-        newPlanId
-      )}&t=${encodeURIComponent(title)}&v=${encodeURIComponent(
-        selectedVibeText
-      )}&w=${encodeURIComponent(resolvedWhenLabel)}${allyQuery}&lat=${lat}&lng=${lng}`;
-      setInviteUrl(fullInviteUrl);
+      setInviteUrl(buildShortRoomUrl(newPlanId));
 
       showToast(activeVenue ? `Reto activado en ${activeVenue.name} 🔥` : 'Sala en vivo creada ⚡');
       switchView('view-invite');
@@ -1751,30 +1801,35 @@ export default function App() {
 
   const openActivePlan = () => {
     if (livePlan) {
-      const whenText = sharedWhenLabel || activePlan?.when || null;
+      const whenText = livePlan.scheduledTime || sharedWhenLabel || activePlan?.when || null;
       const allyText = activeAllyVenue ? ` · ${activeAllyVenue.emoji} ${activeAllyVenue.name}` : '';
       setInviteSubtitle(
-        `Vibe: ${livePlan.vibe}${whenText ? ` · ${whenText}` : ''}${allyText} · ${livePlan.title}`
+        `Vibe: ${livePlan.vibe}${whenText ? ` · 🕒 ${whenText}` : ''}${allyText} · ${livePlan.title}`
       );
       setPostalTitle(livePlan.title);
+      setInviteUrl(buildShortRoomUrl(livePlan.id));
     } else if (activePlan) {
       const whenText = activePlan.when || null;
       setInviteSubtitle(
-        `Vibe: ${activePlan.vibe}${whenText ? ` · ${whenText}` : ''} · ${activePlan.title}`
+        `Vibe: ${activePlan.vibe}${whenText ? ` · 🕒 ${whenText}` : ''} · ${activePlan.title}`
       );
       setPostalTitle(activePlan.title);
-      const currentDomain =
-        (typeof window !== 'undefined' && window.location.host) || 'planealo-aqui.netlify.app';
-      const lat = (activePlan.lat ?? targetCoords[0]).toFixed(5);
-      const lng = (activePlan.lng ?? targetCoords[1]).toFixed(5);
-      const idQuery = livePlanId ? `id=${encodeURIComponent(livePlanId)}&` : '';
-      const whenQuery = whenText ? `&w=${encodeURIComponent(whenText)}` : '';
-      const allyQuery = activePlan.allyId ? `&ally=${encodeURIComponent(activePlan.allyId)}` : '';
-      setInviteUrl(
-        `https://${currentDomain}/?${idQuery}t=${encodeURIComponent(
-          activePlan.title
-        )}&v=${encodeURIComponent(activePlan.vibe)}${whenQuery}${allyQuery}&lat=${lat}&lng=${lng}`
-      );
+      if (livePlanId) {
+        setInviteUrl(buildShortRoomUrl(livePlanId));
+      } else {
+        const origin =
+          (typeof window !== 'undefined' && window.location.origin) ||
+          'https://planealo-aqui.netlify.app';
+        const lat = (activePlan.lat ?? targetCoords[0]).toFixed(5);
+        const lng = (activePlan.lng ?? targetCoords[1]).toFixed(5);
+        const whenQuery = whenText ? `&w=${encodeURIComponent(whenText)}` : '';
+        const allyQuery = activePlan.allyId ? `&ally=${encodeURIComponent(activePlan.allyId)}` : '';
+        setInviteUrl(
+          `${origin}/?t=${encodeURIComponent(activePlan.title)}&v=${encodeURIComponent(
+            activePlan.vibe
+          )}${whenQuery}${allyQuery}&lat=${lat}&lng=${lng}`
+        );
+      }
     }
     setIsGuestMode(!isHostOfCurrentPlan);
     switchView('view-invite');
@@ -1885,19 +1940,70 @@ export default function App() {
     }
   };
 
+  const sharePlanTitle = (
+    livePlan?.title ||
+    planTitle ||
+    activePlan?.title ||
+    'Plan en grupo'
+  ).trim();
+  const sharePlanVibe = (
+    livePlan?.vibe ||
+    selectedVibeText ||
+    activePlan?.vibe ||
+    '☕ Chill'
+  ).trim();
+  const sharePlanTime = (
+    livePlan?.scheduledTime ||
+    sharedWhenLabel ||
+    activePlan?.when ||
+    computeExactPlanTimeLabel(whenOption, customTime)
+  ).trim();
+
+  const shareInviteText = useMemo(
+    () =>
+      [
+        '⚡ *Planealo Aquí*',
+        `📍 Plan: *${sharePlanTitle}* (${sharePlanVibe})`,
+        `🕒 Hora: *${sharePlanTime}*`,
+        '👇 Únete al radar en vivo aquí:',
+        inviteUrl,
+      ].join('\n'),
+    [sharePlanTitle, sharePlanVibe, sharePlanTime, inviteUrl]
+  );
+
+  const supportsNativeShare =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
   const copyInviteLink = () => {
     navigator.clipboard
-      .writeText(inviteUrl)
+      .writeText(shareInviteText)
       .then(() => {
-        showToast('¡Enlace en vivo copiado al portapapeles! 🔗');
+        showToast('¡Invitación y enlace copiados! 📋⚡');
       })
       .catch(() => {
         showToast('Copia el enlace manualmente arriba');
       });
   };
 
+  const handleNativeShare = async () => {
+    if (!supportsNativeShare) {
+      copyInviteLink();
+      return;
+    }
+    try {
+      await navigator.share({
+        title: `Planealo Aquí · ${sharePlanTitle}`,
+        text: shareInviteText,
+      });
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        copyInviteLink();
+      }
+    }
+  };
+
   const whatsappShareHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
-    `¡Únete en vivo a "${planTitle}" en Planealo Aquí! ⚡ Mira dónde vamos y haz check-in aquí: ${inviteUrl}`
+    shareInviteText
   )}`;
 
   const finishPlanAndCapture = async () => {
@@ -3256,15 +3362,27 @@ export default function App() {
               style={{
                 color: 'var(--accent-neon)',
                 marginBottom: '12px',
-                fontSize: '0.95rem',
+                fontSize: '0.92rem',
                 wordBreak: 'break-all',
               }}
             >
               {inviteUrl.replace(/^https?:\/\//, '')}
             </h3>
 
+            {supportsNativeShare && (
+              <button
+                type="button"
+                className="btn-neon"
+                style={{ padding: '12px', fontSize: '0.92rem', marginBottom: '8px', marginTop: 0 }}
+                onClick={handleNativeShare}
+              >
+                Compartir Invitación 🚀
+              </button>
+            )}
+
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
+                type="button"
                 className="input-dark"
                 style={{
                   padding: '10px',
