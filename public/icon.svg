@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
-    <!-- Soft outer glow around the monolithic pin -->
-    <filter id="pinBloom" x="-30%" y="-30%" width="160%" height="160%">
+    <!-- Soft outer glow behind the monolithic P mark -->
+    <filter id="markBloom" x="-30%" y="-30%" width="160%" height="160%">
       <feGaussianBlur stdDeviation="16" result="blur" />
       <feMerge>
         <feMergeNode in="blur" />
@@ -9,64 +9,61 @@
       </feMerge>
     </filter>
 
-    <!-- Full-bleed Deep Midnight Night-Blue backdrop ("Azul Noche Profundo") -->
-    <radialGradient id="midnightBg" cx="50%" cy="40%" r="68%">
+    <!-- Full-bleed Deep Midnight Night-Blue backdrop -->
+    <radialGradient id="midnightBg" cx="50%" cy="42%" r="68%">
       <stop offset="0%" stop-color="#1D2E52" />
       <stop offset="56%" stop-color="#111C33" />
       <stop offset="100%" stop-color="#09101E" />
     </radialGradient>
 
-    <!-- Atmospheric lime-emerald geofence glow behind hero mark -->
-    <radialGradient id="limeAura" cx="50%" cy="42%" r="46%">
-      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.20" />
-      <stop offset="52%" stop-color="#00E676" stop-opacity="0.07" />
+    <!-- Atmospheric lime-mint aura behind the monogram -->
+    <radialGradient id="socialAura" cx="50%" cy="44%" r="48%">
+      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.18" />
+      <stop offset="54%" stop-color="#34D399" stop-opacity="0.07" />
       <stop offset="100%" stop-color="#09101E" stop-opacity="0" />
     </radialGradient>
 
-    <!-- Vivid sculptural electric lime gradient -->
-    <linearGradient id="kineticLime" x1="170" y1="90" x2="345" y2="418" gradientUnits="userSpaceOnUse">
+    <!-- Sculptural social lime-to-mint gradient -->
+    <linearGradient id="socialMarkGrad" x1="154" y1="108" x2="356" y2="404" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#E4FF75" />
-      <stop offset="48%" stop-color="#BEF264" />
-      <stop offset="100%" stop-color="#8CE016" />
+      <stop offset="52%" stop-color="#BEF264" />
+      <stop offset="100%" stop-color="#34D399" />
     </linearGradient>
 
-    <!-- Crisp negative-space lightning bolt cutout inside pin -->
-    <mask id="boltCutoutMask">
+    <!-- Crisp D-shaped counter mask for the geometric P -->
+    <mask id="pCounterMask">
       <rect width="512" height="512" fill="white" />
-      <polygon
-        points="273,130 209,216 251,216 236,284 303,196 260,196"
-        fill="black"
-        stroke="black"
-        stroke-width="4"
-        stroke-linejoin="round"
-      />
+      <path d="M210 164 H262 A48 48 0 0 1 262 260 H210 Z" fill="black" />
     </mask>
   </defs>
 
-  <!-- Full-bleed edge-to-edge midnight navy canvas (OS provides the native squircle/circle mask) -->
+  <!-- Full-bleed midnight navy canvas (OS applies native squircle/circle mask) -->
   <rect width="512" height="512" fill="url(#midnightBg)" />
-  <circle cx="256" cy="216" r="236" fill="url(#limeAura)" />
+  <circle cx="256" cy="224" r="240" fill="url(#socialAura)" />
 
-  <!-- Subtle full-scale geofence radar rings -->
-  <circle cx="256" cy="206" r="158" stroke="#BEF264" stroke-opacity="0.20" stroke-width="2.5" />
-  <circle cx="256" cy="206" r="212" stroke="#BEF264" stroke-opacity="0.10" stroke-width="2" />
+  <!-- Subtle geofence orbit rings centered on the meeting point inside the P -->
+  <circle cx="260" cy="212" r="154" stroke="#BEF264" stroke-opacity="0.18" stroke-width="2.5" />
+  <circle cx="260" cy="212" r="210" stroke="#34D399" stroke-opacity="0.10" stroke-width="2" />
 
-  <!-- Kinetic upper-right live signal arc -->
+  <!-- Active upper-right geofence arc -->
   <path
-    d="M324 68 A154 154 0 0 1 404 160"
+    d="M327 73 A154 154 0 0 1 408 170"
     stroke="#BEF264"
     stroke-opacity="0.62"
     stroke-width="6.5"
     stroke-linecap="round"
   />
 
-  <!-- Hero Monolithic Pin with Crisp Negative-Space Bolt (masked cleanly on outer group) -->
-  <g mask="url(#boltCutoutMask)">
-    <g filter="url(#pinBloom)">
+  <!-- Sculptural "P" Monogram (56px uniform stroke weight, smooth capsule stem) -->
+  <g mask="url(#pCounterMask)">
+    <g filter="url(#markBloom)">
       <path
-        d="M157.26 266.76 A116 116 0 1 1 354.74 266.76 L262.90 414.20 A8 8 0 0 1 249.10 414.20 Z"
-        fill="url(#kineticLime)"
+        d="M182 108 H262 A104 104 0 0 1 262 316 H210 V376 A28 28 0 0 1 154 376 V136 A28 28 0 0 1 182 108 Z"
+        fill="url(#socialMarkGrad)"
       />
     </g>
   </g>
+
+  <!-- Warm pearl-white "Aquí" meeting point dot centered inside the P bowl -->
+  <circle cx="260" cy="212" r="19" fill="#FFFFFF" />
 </svg>

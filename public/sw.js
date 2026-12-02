@@ -1,4 +1,4 @@
-const CACHE_NAME = 'planealo-aqui-v8';
+const CACHE_NAME = 'planealo-aqui-v9';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
