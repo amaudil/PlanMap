@@ -1,114 +1,71 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
-    <!-- Rich neon border glow -->
-    <filter id="squircleGlow" x="-25%" y="-25%" width="150%" height="150%">
-      <feGaussianBlur stdDeviation="14" result="outerGlow" />
-      <feGaussianBlur stdDeviation="4" result="tightGlow" />
+    <!-- Soft studio bloom behind the monolithic pin -->
+    <filter id="pinBloom" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="16" result="blur" />
       <feMerge>
-        <feMergeNode in="outerGlow" />
-        <feMergeNode in="tightGlow" />
+        <feMergeNode in="blur" />
         <feMergeNode in="SourceGraphic" />
       </feMerge>
     </filter>
 
-    <!-- Vivid neon symbol glow -->
-    <filter id="symbolGlow" x="-35%" y="-35%" width="170%" height="170%">
-      <feGaussianBlur stdDeviation="12" result="blurWide" />
-      <feGaussianBlur stdDeviation="4" result="blurTight" />
-      <feMerge>
-        <feMergeNode in="blurWide" />
-        <feMergeNode in="blurTight" />
-        <feMergeNode in="SourceGraphic" />
-      </feMerge>
-    </filter>
-
-    <!-- Matte charcoal squircle radial surface -->
-    <radialGradient id="squircleSurface" cx="50%" cy="46%" r="58%">
-      <stop offset="0%" stop-color="#172026" />
-      <stop offset="55%" stop-color="#0F141A" />
-      <stop offset="100%" stop-color="#0B0F14" />
+    <!-- Full-bleed obsidian-carbon backdrop -->
+    <radialGradient id="obsidianBg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#16212A" />
+      <stop offset="58%" stop-color="#0C1117" />
+      <stop offset="100%" stop-color="#080B0F" />
     </radialGradient>
 
-    <!-- Ambient lime radar glow -->
-    <radialGradient id="ambientGlow" cx="50%" cy="46%" r="44%">
-      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.18" />
-      <stop offset="60%" stop-color="#BEF264" stop-opacity="0.04" />
-      <stop offset="100%" stop-color="#0B0F14" stop-opacity="0" />
+    <!-- Atmospheric lime geofence glow behind hero mark -->
+    <radialGradient id="limeAura" cx="50%" cy="43%" r="46%">
+      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#BEF264" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#080B0F" stop-opacity="0" />
     </radialGradient>
 
-    <!-- High-intensity electric lime gradient for Pin & Bolt -->
-    <linearGradient id="neonLimeGrad" x1="205" y1="140" x2="305" y2="380" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#D9FF54" />
-      <stop offset="50%" stop-color="#BEF264" />
-      <stop offset="100%" stop-color="#9BE820" />
+    <!-- Vivid sculptural electric lime gradient -->
+    <linearGradient id="kineticLime" x1="175" y1="95" x2="340" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E2FF6E" />
+      <stop offset="48%" stop-color="#BEF264" />
+      <stop offset="100%" stop-color="#96E01A" />
     </linearGradient>
 
-    <!-- Upper-right sonar sweep trailing behind -45 deg ray -->
-    <linearGradient id="sonarSweepGrad" x1="242" y1="74" x2="378" y2="114" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#BEF264" stop-opacity="0" />
-      <stop offset="55%" stop-color="#BEF264" stop-opacity="0.12" />
-      <stop offset="100%" stop-color="#BEF264" stop-opacity="0.32" />
-    </linearGradient>
-
-    <clipPath id="radarClip">
-      <circle cx="256" cy="232" r="172" />
-    </clipPath>
-
-    <!-- Circular central hollow + collinear ~16 deg diagonal top & lower-left cuts -->
-    <mask id="pinCutMask">
+    <!-- Negative-space lightning bolt cutout inside pin -->
+    <mask id="boltCutoutMask">
       <rect width="512" height="512" fill="white" />
-      <!-- Circular central hollow -->
-      <circle cx="256" cy="224" r="47" fill="black" />
-      <!-- Top diagonal cut (16 deg) into circular hollow -->
-      <rect x="259" y="114" width="11" height="78" transform="rotate(16 264.5 153)" fill="black" />
-      <!-- Lower-left diagonal cut (16 deg) from circular hollow out through lower-left flank, leaving sharp tip intact -->
-      <rect x="228" y="264" width="11" height="92" transform="rotate(16 233.5 310)" fill="black" />
+      <polygon
+        points="272,134 212,216 252,216 238,282 300,198 260,198"
+        fill="black"
+        stroke="black"
+        stroke-width="4"
+        stroke-linejoin="round"
+      />
     </mask>
   </defs>
 
-  <!-- Full-bleed #0B0F14 matte canvas for maskable safety -->
-  <rect width="512" height="512" fill="#0B0F14" />
+  <!-- Full-bleed edge-to-edge canvas (OS provides the native squircle/circle mask) -->
+  <rect width="512" height="512" fill="url(#obsidianBg)" />
+  <circle cx="256" cy="224" r="236" fill="url(#limeAura)" />
 
-  <!-- Glowing squircle frame -->
-  <rect
-    x="44"
-    y="44"
-    width="424"
-    height="424"
-    rx="102"
-    fill="url(#squircleSurface)"
+  <!-- Subtle full-scale geofence radar rings -->
+  <circle cx="256" cy="212" r="158" stroke="#BEF264" stroke-opacity="0.16" stroke-width="2.5" />
+  <circle cx="256" cy="212" r="212" stroke="#BEF264" stroke-opacity="0.09" stroke-width="2" />
+
+  <!-- Kinetic upper-right live signal arc -->
+  <path
+    d="M322 72 A154 154 0 0 1 402 162"
     stroke="#BEF264"
-    stroke-opacity="0.92"
-    stroke-width="3.5"
-    filter="url(#squircleGlow)"
+    stroke-opacity="0.52"
+    stroke-width="6"
+    stroke-linecap="round"
   />
 
-  <!-- Ambient center glow -->
-  <circle cx="256" cy="232" r="196" fill="url(#ambientGlow)" />
-
-  <!-- Radar rings & upper-right sonar sweep (outside pin silhouette so central hollow stays pure dark) -->
-  <g>
-    <g clip-path="url(#radarClip)">
-      <path d="M256 232 L211 66 A172 172 0 0 1 378 110 Z" fill="url(#sonarSweepGrad)" />
-      <line x1="256" y1="232" x2="378" y2="110" stroke="#BEF264" stroke-opacity="0.62" stroke-width="2.2" />
-    </g>
-    <circle cx="256" cy="232" r="102" stroke="#BEF264" stroke-opacity="0.32" stroke-width="1.8" />
-    <circle cx="256" cy="232" r="137" stroke="#BEF264" stroke-opacity="0.24" stroke-width="1.8" />
-    <circle cx="256" cy="232" r="172" stroke="#BEF264" stroke-opacity="0.16" stroke-width="1.8" />
-    <!-- Dark pin backing keeps the central hollow pure dark behind the lightning bolt -->
-    <circle cx="256" cy="224" r="50" fill="#10161C" />
-  </g>
-
-  <!-- Central Pin (solid sharp bottom tip + 2 diagonal slashes) + Sharp Bolt -->
-  <g filter="url(#symbolGlow)">
+  <!-- Hero Monolithic Pin with Bold Negative-Space Bolt -->
+  <g filter="url(#pinBloom)">
     <path
-      d="M180.13 271.26 A89 89 0 1 1 331.87 271.26 L260.41 384.62 A5.2 5.2 0 0 1 251.59 384.62 Z"
-      fill="url(#neonLimeGrad)"
-      mask="url(#pinCutMask)"
-    />
-    <polygon
-      points="265,184 234,226 254,226 247,264 278,220 258,220"
-      fill="url(#neonLimeGrad)"
+      d="M158.96 265.82 A114 114 0 1 1 353.04 265.82 L262.81 412.20 A8 8 0 0 1 249.19 412.20 Z"
+      fill="url(#kineticLime)"
+      mask="url(#boltCutoutMask)"
     />
   </g>
 </svg>

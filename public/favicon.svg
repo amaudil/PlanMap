@@ -1,95 +1,55 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
-    <filter id="squircleGlow" x="-25%" y="-25%" width="150%" height="150%">
-      <feGaussianBlur stdDeviation="12" result="outerGlow" />
-      <feGaussianBlur stdDeviation="4" result="tightGlow" />
+    <filter id="pinBloom" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14" result="blur" />
       <feMerge>
-        <feMergeNode in="outerGlow" />
-        <feMergeNode in="tightGlow" />
-        <feMergeNode in="SourceGraphic" />
-      </feMerge>
-    </filter>
-    <filter id="symbolGlow" x="-35%" y="-35%" width="170%" height="170%">
-      <feGaussianBlur stdDeviation="10" result="blurWide" />
-      <feGaussianBlur stdDeviation="3.5" result="blurTight" />
-      <feMerge>
-        <feMergeNode in="blurWide" />
-        <feMergeNode in="blurTight" />
+        <feMergeNode in="blur" />
         <feMergeNode in="SourceGraphic" />
       </feMerge>
     </filter>
 
-    <radialGradient id="squircleSurface" cx="50%" cy="46%" r="58%">
-      <stop offset="0%" stop-color="#172026" />
-      <stop offset="55%" stop-color="#0F141A" />
-      <stop offset="100%" stop-color="#0B0F14" />
+    <radialGradient id="obsidianBg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#16212A" />
+      <stop offset="58%" stop-color="#0C1117" />
+      <stop offset="100%" stop-color="#080B0F" />
     </radialGradient>
 
-    <radialGradient id="ambientGlow" cx="50%" cy="46%" r="44%">
-      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.20" />
-      <stop offset="60%" stop-color="#BEF264" stop-opacity="0.05" />
-      <stop offset="100%" stop-color="#0B0F14" stop-opacity="0" />
+    <radialGradient id="limeAura" cx="50%" cy="43%" r="46%">
+      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#BEF264" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#080B0F" stop-opacity="0" />
     </radialGradient>
 
-    <linearGradient id="neonLimeGrad" x1="200" y1="132" x2="310" y2="390" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#D9FF54" />
-      <stop offset="50%" stop-color="#BEF264" />
-      <stop offset="100%" stop-color="#9BE820" />
+    <linearGradient id="kineticLime" x1="170" y1="80" x2="345" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E2FF6E" />
+      <stop offset="48%" stop-color="#BEF264" />
+      <stop offset="100%" stop-color="#96E01A" />
     </linearGradient>
 
-    <linearGradient id="sonarSweepGrad" x1="242" y1="62" x2="386" y2="104" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#BEF264" stop-opacity="0" />
-      <stop offset="55%" stop-color="#BEF264" stop-opacity="0.14" />
-      <stop offset="100%" stop-color="#BEF264" stop-opacity="0.34" />
-    </linearGradient>
-
-    <clipPath id="radarClip">
-      <circle cx="256" cy="232" r="184" />
-    </clipPath>
-
-    <mask id="pinCutMask">
+    <mask id="boltCutoutMask">
       <rect width="512" height="512" fill="white" />
-      <circle cx="256" cy="224" r="51" fill="black" />
-      <rect x="259" y="106" width="12" height="84" transform="rotate(16 265 148)" fill="black" />
-      <rect x="226" y="266" width="12" height="98" transform="rotate(16 232 315)" fill="black" />
+      <polygon
+        points="273,122 208,214 252,214 236,288 304,194 260,194"
+        fill="black"
+        stroke="black"
+        stroke-width="5"
+        stroke-linejoin="round"
+      />
     </mask>
   </defs>
 
-  <rect
-    x="28"
-    y="28"
-    width="456"
-    height="456"
-    rx="110"
-    fill="url(#squircleSurface)"
-    stroke="#BEF264"
-    stroke-opacity="0.94"
-    stroke-width="5"
-    filter="url(#squircleGlow)"
-  />
+  <!-- Browser-tab squircle edge with subtle definition stroke -->
+  <rect x="4" y="4" width="504" height="504" rx="122" fill="url(#obsidianBg)" />
+  <circle cx="256" cy="224" r="236" fill="url(#limeAura)" />
+  <rect x="4" y="4" width="504" height="504" rx="122" stroke="#BEF264" stroke-opacity="0.24" stroke-width="4" />
 
-  <circle cx="256" cy="232" r="206" fill="url(#ambientGlow)" />
+  <circle cx="256" cy="208" r="168" stroke="#BEF264" stroke-opacity="0.18" stroke-width="3" />
 
-  <g>
-    <g clip-path="url(#radarClip)">
-      <path d="M256 232 L208 54 A184 184 0 0 1 386 102 Z" fill="url(#sonarSweepGrad)" />
-      <line x1="256" y1="232" x2="386" y2="102" stroke="#BEF264" stroke-opacity="0.64" stroke-width="2.5" />
-    </g>
-    <circle cx="256" cy="232" r="110" stroke="#BEF264" stroke-opacity="0.32" stroke-width="2.2" />
-    <circle cx="256" cy="232" r="147" stroke="#BEF264" stroke-opacity="0.24" stroke-width="2.2" />
-    <circle cx="256" cy="232" r="184" stroke="#BEF264" stroke-opacity="0.16" stroke-width="2.2" />
-    <circle cx="256" cy="224" r="54" fill="#10161C" />
-  </g>
-
-  <g filter="url(#symbolGlow)">
+  <g filter="url(#pinBloom)">
     <path
-      d="M174.16 274.88 A96 96 0 1 1 337.84 274.88 L260.41 397.62 A5.5 5.5 0 0 1 251.59 397.62 Z"
-      fill="url(#neonLimeGrad)"
-      mask="url(#pinCutMask)"
-    />
-    <polygon
-      points="266,180 232,226 254,226 246,268 280,220 258,220"
-      fill="url(#neonLimeGrad)"
+      d="M150.25 266.20 A124 124 0 1 1 361.75 266.20 L263.66 426.75 A9 9 0 0 1 248.34 426.75 Z"
+      fill="url(#kineticLime)"
+      mask="url(#boltCutoutMask)"
     />
   </g>
 </svg>
