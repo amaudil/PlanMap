@@ -1,8 +1,13 @@
-const CACHE_NAME = 'planealo-aqui-v1';
+const CACHE_NAME = 'planealo-aqui-v2';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
-  '/manifest.json'
+  '/manifest.json',
+  '/favicon.svg',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

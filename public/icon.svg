@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <radialGradient id="radarBgGlow" cx="50%" cy="48%" r="45%">
+      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.16" />
+      <stop offset="65%" stop-color="#131B24" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#0B0F14" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="pinLime" x1="180" y1="130" x2="330" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D9F99D" />
+      <stop offset="50%" stop-color="#BEF264" />
+      <stop offset="100%" stop-color="#A3E635" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed dark adaptive background (#0B0F14) -->
+  <rect width="512" height="512" fill="#0B0F14" />
+
+  <!-- Subtle atmospheric radar glow inside safe zone -->
+  <circle cx="256" cy="256" r="196" fill="url(#radarBgGlow)" />
+
+  <!-- Outer subtle radar / geofence ring (dashed, safely inside 80% maskable zone) -->
+  <circle
+    cx="256"
+    cy="256"
+    r="164"
+    stroke="#BEF264"
+    stroke-opacity="0.34"
+    stroke-width="6"
+    stroke-dasharray="16 14"
+    stroke-linecap="round"
+  />
+
+  <!-- Inner geofence perimeter ring -->
+  <circle
+    cx="256"
+    cy="256"
+    r="128"
+    stroke="#BEF264"
+    stroke-opacity="0.22"
+    stroke-width="3"
+  />
+
+  <!-- Geometric location pin (#BEF264) -->
+  <path
+    d="M190.20 255.89 A78 78 0 1 1 321.80 255.89 L260.64 351.95 A5.5 5.5 0 0 1 251.36 351.95 Z"
+    fill="url(#pinLime)"
+  />
+
+  <!-- Integrated geometric lightning bolt (⚡) cutout in #0B0F14 -->
+  <polygon
+    points="266,166 225,220 253,220 244,264 287,208 259,208"
+    fill="#0B0F14"
+    stroke="#0B0F14"
+    stroke-width="4"
+    stroke-linejoin="round"
+  />
+</svg>
