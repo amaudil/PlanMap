@@ -187,6 +187,7 @@ export default function App() {
   const [finishingPlan, setFinishingPlan] = useState<boolean>(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [arrivalBannerMessage, setArrivalBannerMessage] = useState<string | null>(null);
 
   // ========================================
   // GESTIÓN DE VISTAS Y FORMULARIO
@@ -372,6 +373,10 @@ export default function App() {
   const lastSyncedCoordsRef = useRef<[number, number] | null>(null);
   const telemetryInFlightRef = useRef<boolean>(false);
   const hasFreshWatchFixRef = useRef<boolean>(false);
+  const hasNotifiedArrivalRef = useRef<boolean>(false);
+  const notifiedRoomKeyRef = useRef<string | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const arrivalBannerTimerRef = useRef<number | null>(null);
   const targetCoordsRef = useRef<[number, number]>(targetCoords);
   const isSelectingLocationModeRef = useRef<boolean>(false);
   const prevParticipantStatusRef = useRef<Record<string, string>>({});
@@ -406,6 +411,97 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
     }, 2800);
+  };
+
+  const showArrivalBanner = (msg: string) => {
+    setArrivalBannerMessage(msg);
+    if (arrivalBannerTimerRef.current) {
+      window.clearTimeout(arrivalBannerTimerRef.current);
+    }
+    arrivalBannerTimerRef.current = window.setTimeout(() => {
+      setArrivalBannerMessage(null);
+    }, 5500);
+  };
+
+  const unlockAudioContext = () => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        audioCtxRef.current = new AudioCtx();
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+      return audioCtxRef.current;
+    } catch {
+      return null;
+    }
+  };
+
+  const playArrivalConfirmationTone = () => {
+    const ctx = unlockAudioContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const notes = [
+        { freq: 587.33, start: 0, dur: 0.14 },
+        { freq: 880, start: 0.11, dur: 0.28 },
+      ];
+      notes.forEach(({ freq, start, dur }) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + start);
+        gain.gain.setValueAtTime(0.0001, now + start);
+        gain.gain.exponentialRampToValueAtTime(0.11, now + start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.02);
+      });
+    } catch {
+      // safe fallback if Web Audio API is restricted
+    }
+  };
+
+  const requestFriendlyNotificationPermission = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission === 'default') {
+      try {
+        const result = await Notification.requestPermission();
+        if (result === 'granted') {
+          showToast('🔔 Alertas de llegada activadas');
+        }
+      } catch {
+        // safe fallback on restricted browsers
+      }
+    }
+  };
+
+  const sendNativeArrivalNotification = (titleText: string, planKey: string) => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+
+    const notifTitle = '📍 ¡Ya estás en el punto!';
+    const options: NotificationOptions = {
+      body: `Has entrado al perímetro de ${titleText}. Tu llegada está confirmada.`,
+      tag: `arrival-${planKey}`,
+    };
+
+    try {
+      new Notification(notifTitle, options);
+    } catch {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.ready
+          .then((reg) => reg.showNotification(notifTitle, options))
+          .catch(() => {});
+      }
+    }
   };
 
   // Persist alias & avatar locally
@@ -690,27 +786,126 @@ export default function App() {
     };
   }, []);
 
-  // Trigger automático de Check-in al cruzar el perímetro real (<= 50m)
+  // Trigger único de notificación al entrar al perímetro real (<= 50m con accuracy <= 100m)
+  const activeArrivalPlanKey = livePlanId || (activePlan ? `local_${activePlan.title}` : null);
+  const isArrivedWithValidFix = useMemo(() => {
+    if (
+      !hasReliableGpsFix ||
+      !userCoords ||
+      distanceMeters === null ||
+      gpsAccuracyMeters === null ||
+      gpsAccuracyMeters > MAX_ALLOWED_GPS_ACCURACY_METERS
+    ) {
+      return false;
+    }
+    return hasArrived(
+      {
+        lat: userCoords[0],
+        lng: userCoords[1],
+        distanceMeters,
+      },
+      targetCoords
+    );
+  }, [hasReliableGpsFix, userCoords, distanceMeters, gpsAccuracyMeters, targetCoords]);
+
   useEffect(() => {
-    if (isInsideGeofence && !hasCelebratedArrival) {
+    if (!activeArrivalPlanKey) {
+      notifiedRoomKeyRef.current = null;
+      hasNotifiedArrivalRef.current = false;
+      setHasCelebratedArrival(false);
+      return;
+    }
+
+    if (notifiedRoomKeyRef.current !== activeArrivalPlanKey) {
+      notifiedRoomKeyRef.current = activeArrivalPlanKey;
+      try {
+        hasNotifiedArrivalRef.current =
+          sessionStorage.getItem(`planealo_notified_${activeArrivalPlanKey}`) === '1';
+      } catch {
+        hasNotifiedArrivalRef.current = false;
+      }
+      setHasCelebratedArrival(hasNotifiedArrivalRef.current);
+    }
+  }, [activeArrivalPlanKey]);
+
+  useEffect(() => {
+    const canNotifyRoom =
+      Boolean(activeArrivalPlanKey) &&
+      livePlan?.status !== 'finished' &&
+      !isSelectingLocationMode;
+
+    // Si salió físicamente del perímetro (> 50m con lectura confiable), reiniciar para volver a notificar al reingresar
+    if (hasReliableGpsFix && distanceMeters !== null && distanceMeters > GEOFENCE_RADIUS_METERS) {
+      if (hasNotifiedArrivalRef.current || hasCelebratedArrival) {
+        hasNotifiedArrivalRef.current = false;
+        setHasCelebratedArrival(false);
+        if (activeArrivalPlanKey) {
+          try {
+            sessionStorage.removeItem(`planealo_notified_${activeArrivalPlanKey}`);
+          } catch {
+            // safe fallback
+          }
+        }
+      }
+      return;
+    }
+
+    if (
+      canNotifyRoom &&
+      isArrivedWithValidFix &&
+      hasFreshWatchFixRef.current &&
+      !hasNotifiedArrivalRef.current
+    ) {
+      hasNotifiedArrivalRef.current = true;
       setHasCelebratedArrival(true);
+
+      if (activeArrivalPlanKey) {
+        try {
+          sessionStorage.setItem(`planealo_notified_${activeArrivalPlanKey}`, '1');
+        } catch {
+          // safe fallback
+        }
+      }
+
+      const activeTitle = (
+        livePlan?.title ||
+        activePlan?.title ||
+        planTitle ||
+        'Plan en grupo'
+      ).trim();
+
       confetti({
         particleCount: 55,
         spread: 65,
         origin: { y: 0.6 },
         colors: ['#CCFF00', '#FFFFFF', '#25D366'],
       });
+
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         try {
-          navigator.vibrate([80, 50, 80]);
+          navigator.vibrate([200, 100, 200]);
         } catch {
           // safe fallback
         }
       }
-    } else if (!isInsideGeofence && hasCelebratedArrival) {
-      setHasCelebratedArrival(false);
+
+      playArrivalConfirmationTone();
+      showArrivalBanner(`📍 ¡Llegaste al punto! Check-in confirmado en ${activeTitle}`);
+      sendNativeArrivalNotification(activeTitle, livePlanId || 'local');
     }
-  }, [isInsideGeofence, hasCelebratedArrival]);
+  }, [
+    activeArrivalPlanKey,
+    isArrivedWithValidFix,
+    hasReliableGpsFix,
+    distanceMeters,
+    hasCelebratedArrival,
+    isSelectingLocationMode,
+    livePlan?.status,
+    livePlan?.title,
+    livePlanId,
+    activePlan?.title,
+    planTitle,
+  ]);
 
   // ========================================
   // RUTEO INICIAL POR URL
@@ -1634,6 +1829,8 @@ export default function App() {
   const generateInvite = async () => {
     if (creatingPlan) return;
     setRoomError(null);
+    unlockAudioContext();
+    void requestFriendlyNotificationPermission();
 
     if (locationMode === 'ally' && !selectedAllyVenue) {
       showToast('Elige un local aliado para activar el reto 🔥');
@@ -1861,6 +2058,8 @@ export default function App() {
   const joinAsGuest = async () => {
     if (joiningRoom) return;
     setRoomError(null);
+    unlockAudioContext();
+    void requestFriendlyNotificationPermission();
 
     if (!livePlanId) {
       setGuestJoined(true);
@@ -3874,6 +4073,18 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        {/* Banner destacado de confirmación de llegada al perímetro */}
+        {arrivalBannerMessage && (
+          <div
+            className="arrival-banner"
+            role="status"
+            aria-live="assertive"
+            onClick={() => setArrivalBannerMessage(null)}
+          >
+            {arrivalBannerMessage}
+          </div>
+        )}
 
         {/* Non-blocking Dark Pro Toast */}
         {toastMessage && <div className="toast-banner">{toastMessage}</div>}
