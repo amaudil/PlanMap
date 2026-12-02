@@ -43,9 +43,11 @@ import {
   getAllyVenueById,
   getAllyVenueCoords,
 } from './data/allyVenues';
+import welcomeSocialMeetupImg from './assets/images/welcome_social_meetup_1796224128412.jpg';
 
 type WhenOption = 'now' | '30m' | 'custom';
 type LocationMode = 'free' | 'ally';
+type ThemeMode = 'dark' | 'light';
 
 interface PlanData {
   title: string;
@@ -190,8 +192,13 @@ export default function App() {
   const [arrivalBannerMessage, setArrivalBannerMessage] = useState<string | null>(null);
 
   // ========================================
-  // GESTIÓN DE VISTAS Y FORMULARIO
+  // GESTIÓN DE VISTAS, TEMA Y FORMULARIO
   // ========================================
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    const saved = getStoredString('planealo_theme_mode', 'dark');
+    return saved === 'light' ? 'light' : 'dark';
+  });
+  const [welcomeImgFailed, setWelcomeImgFailed] = useState<boolean>(false);
   const [currentView, setCurrentView] = useState<string>('view-welcome');
   const [isGuestMode, setIsGuestMode] = useState<boolean>(false);
   const [guestJoined, setGuestJoined] = useState<boolean>(false);
@@ -402,6 +409,29 @@ export default function App() {
   useEffect(() => {
     targetCoordsRef.current = targetCoords;
   }, [targetCoords]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.theme = themeMode;
+    document.documentElement.classList.toggle('dark', themeMode === 'dark');
+    try {
+      localStorage.setItem('planealo_theme_mode', themeMode);
+    } catch {
+      // safe fallback
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', themeMode === 'dark' ? '#0B111E' : '#F4F7FB');
+    }
+  }, [themeMode]);
+
+  const toggleThemeMode = () => {
+    setThemeMode((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      showToast(next === 'dark' ? '🌙 Modo Noche Urbano activado' : '☀️ Modo Día para exteriores activado');
+      return next;
+    });
+  };
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -1340,41 +1370,56 @@ export default function App() {
   useEffect(() => {
     if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
+    const isLight = themeMode === 'light';
+    const accentHex = isLight ? '#4D7C0F' : '#BEF264';
+    const fillHex = isLight ? '#65A30D' : '#BEF264';
+    const surfaceBg = isLight ? '#FFFFFF' : '#131C2D';
+    const ringBg = isLight ? '#F8FAFC' : '#0B111E';
+    const mutedHex = isLight ? '#475569' : '#94A3B8';
 
     // 1. Radio de Geocerca (Círculo de 50 metros)
     if (!geofenceCircleRef.current) {
       geofenceCircleRef.current = L.circle(targetCoords, {
         radius: GEOFENCE_RADIUS_METERS,
-        color: '#CCFF00',
-        fillColor: '#CCFF00',
-        fillOpacity: 0.14,
+        color: accentHex,
+        fillColor: fillHex,
+        fillOpacity: isLight ? 0.16 : 0.14,
         weight: 2,
         dashArray: '6, 8',
       }).addTo(map);
     } else {
       geofenceCircleRef.current.setLatLng(targetCoords);
+      geofenceCircleRef.current.setStyle({
+        color: accentHex,
+        fillColor: fillHex,
+        fillOpacity: isLight ? 0.16 : 0.14,
+      });
     }
 
     // 2. Marcador del Punto de Encuentro (Destino dinámico y arrastrable)
+    const targetHtml = `
+      <div style="background: ${surfaceBg}; border: 2px solid ${accentHex}; border-radius: 50%; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 16px ${
+      isLight ? 'rgba(77,124,15,0.3)' : 'rgba(190,242,100,0.45)'
+    }; font-size: 20px; cursor: move;">
+        📍
+      </div>
+    `;
+    const targetPopupHtml = `
+      <div style="text-align: center; padding: 4px;">
+        <b style="color: ${accentHex}; font-size: 13px;">Punto de Encuentro 📍</b>
+        <p style="color: ${mutedHex}; font-size: 11px; margin-top: 2px;">Arrastra o toca para reubicar</p>
+      </div>
+    `;
     if (!targetMarkerRef.current) {
       const targetIcon = L.divIcon({
         className: 'custom-target-marker',
-        html: `
-          <div style="background: #161A18; border: 2px solid #CCFF00; border-radius: 50%; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 16px rgba(204,255,0,0.5); font-size: 20px; cursor: move;">
-            📍
-          </div>
-        `,
+        html: targetHtml,
         iconSize: [40, 40],
         iconAnchor: [20, 20],
       });
       targetMarkerRef.current = L.marker(targetCoords, { icon: targetIcon, draggable: true })
         .addTo(map)
-        .bindPopup(`
-          <div style="text-align: center; padding: 4px;">
-            <b style="color: #CCFF00; font-size: 13px;">Punto de Encuentro 📍</b>
-            <p style="color: #8A9590; font-size: 11px; margin-top: 2px;">Arrastra o toca para reubicar</p>
-          </div>
-        `);
+        .bindPopup(targetPopupHtml);
 
       targetMarkerRef.current.on('dragend', (e) => {
         const marker = e.target as L.Marker;
@@ -1385,54 +1430,73 @@ export default function App() {
       });
     } else {
       targetMarkerRef.current.setLatLng(targetCoords);
+      targetMarkerRef.current.setIcon(
+        L.divIcon({
+          className: 'custom-target-marker',
+          html: targetHtml,
+          iconSize: [40, 40],
+          iconAnchor: [20, 20],
+        })
+      );
+      targetMarkerRef.current.setPopupContent(targetPopupHtml);
     }
 
     // Ocultar el pin clásico mientras está activa la mira fija central
     targetMarkerRef.current.setOpacity(isSelectingLocationMode ? 0 : 1);
 
-    // 3. Marcador Neón del Usuario con ping (solo si tiene señal GPS real confiable <= 100m)
+    // 3. Marcador del Usuario con ping (solo si tiene señal GPS real confiable <= 100m)
     if (hasReliableGpsFix && userCoords !== null) {
+      const userPinHex = isLight ? '#65A30D' : '#BEF264';
+      const userIconHtml = `
+        <div style="position: relative; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;">
+          <div style="position: absolute; width: 36px; height: 36px; border-radius: 50%; background: ${userPinHex}; opacity: 0.3; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
+          <div style="position: absolute; width: 20px; height: 20px; border-radius: 50%; background: ${userPinHex}; border: 3px solid ${ringBg}; box-shadow: 0 0 12px ${userPinHex};"></div>
+        </div>
+      `;
+      const userPopupHtml = `
+        <div style="text-align: center; padding: 2px;">
+          <b style="color: ${accentHex}; font-size: 13px;">Tú estás aquí ✨</b>
+          <p style="color: ${mutedHex}; font-size: 11px; margin-top: 2px;">Distancia: ${distanceETA.distanceLabel} (${distanceETA.etaLabel})</p>
+        </div>
+      `;
       if (!userMarkerRef.current) {
         const neonIcon = L.divIcon({
           className: 'custom-neon-marker',
-          html: `
-            <div style="position: relative; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;">
-              <div style="position: absolute; width: 36px; height: 36px; border-radius: 50%; background: #CCFF00; opacity: 0.3; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-              <div style="position: absolute; width: 20px; height: 20px; border-radius: 50%; background: #CCFF00; border: 3px solid #0A0C0B; box-shadow: 0 0 12px #CCFF00;"></div>
-            </div>
-          `,
+          html: userIconHtml,
           iconSize: [36, 36],
           iconAnchor: [18, 18],
         });
         userMarkerRef.current = L.marker(userCoords, { icon: neonIcon })
           .addTo(map)
-          .bindPopup(`
-            <div style="text-align: center; padding: 2px;">
-              <b style="color: #CCFF00; font-size: 13px;">Tú estás aquí ✨</b>
-              <p style="color: #8A9590; font-size: 11px; margin-top: 2px;">Distancia: ${distanceETA.distanceLabel}</p>
-            </div>
-          `);
+          .bindPopup(userPopupHtml);
       } else {
         userMarkerRef.current.setLatLng(userCoords);
-        userMarkerRef.current.setPopupContent(`
-          <div style="text-align: center; padding: 2px;">
-            <b style="color: #CCFF00; font-size: 13px;">Tú estás aquí ✨</b>
-            <p style="color: #8A9590; font-size: 11px; margin-top: 2px;">Distancia: ${distanceETA.distanceLabel} (${distanceETA.etaLabel})</p>
-          </div>
-        `);
+        userMarkerRef.current.setIcon(
+          L.divIcon({
+            className: 'custom-neon-marker',
+            html: userIconHtml,
+            iconSize: [36, 36],
+            iconAnchor: [18, 18],
+          })
+        );
+        userMarkerRef.current.setPopupContent(userPopupHtml);
       }
 
       // 4. Línea de proximidad discontinua (solo si está fuera de la geocerca)
       if (!isInsideGeofence) {
         if (!polylineRef.current) {
           polylineRef.current = L.polyline([userCoords, targetCoords], {
-            color: '#CCFF00',
+            color: accentHex,
             weight: 2,
             dashArray: '5, 8',
-            opacity: 0.6,
+            opacity: isLight ? 0.72 : 0.6,
           }).addTo(map);
         } else {
           polylineRef.current.setLatLngs([userCoords, targetCoords]);
+          polylineRef.current.setStyle({
+            color: accentHex,
+            opacity: isLight ? 0.72 : 0.6,
+          });
         }
       } else if (polylineRef.current) {
         map.removeLayer(polylineRef.current);
@@ -1456,12 +1520,20 @@ export default function App() {
     isSelectingLocationMode,
     distanceETA.distanceLabel,
     distanceETA.etaLabel,
+    themeMode,
   ]);
 
   // 5. Marcadores en vivo de otros participantes en la sala (solo quienes tienen GPS real válido)
   useEffect(() => {
     if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
+    const isLight = themeMode === 'light';
+    const cardBg = isLight ? '#FFFFFF' : '#131C2D';
+    const badgeBg = isLight ? '#0F172A' : '#0B111E';
+    const arrivedColor = isLight ? '#4D7C0F' : '#BEF264';
+    const enRouteColor = isLight ? '#0F172A' : '#F8FAFC';
+    const popupBodyColor = isLight ? '#334155' : '#E2E8F0';
+    const popupPulseColor = isLight ? '#366B00' : '#BEF264';
 
     const activeOthers = livePlanId
       ? liveParticipants.filter((p) => p.uid !== authUser?.uid && hasValidParticipantCoords(p))
@@ -1485,17 +1557,18 @@ export default function App() {
       const safeAvatar = escapeHtml(p.avatar || '⚡');
       const safePulse = p.quickPulse ? escapeHtml(p.quickPulse) : '';
       const distInfo = formatDistanceETA(realDist);
-      const borderColor = arrived ? '#CCFF00' : '#FFFFFF';
+      const borderColor = arrived ? arrivedColor : enRouteColor;
+      const labelColor = arrived ? '#BEF264' : '#F8FAFC';
       const statusLine = arrived
         ? '📍 En el punto (Check-in ✅)'
         : `🚀 A ${escapeHtml(distInfo.distanceLabel)} (${escapeHtml(distInfo.etaLabel)})`;
 
       const iconHtml = `
         <div style="display:flex; flex-direction:column; align-items:center; transform: translateY(-4px);">
-          <div style="background:#161A18; border:2px solid ${borderColor}; border-radius:50%; width:36px; height:36px; display:flex; align-items:center; justify-content:center; font-size:17px; box-shadow:0 4px 14px rgba(0,0,0,0.6);">
+          <div style="background:${cardBg}; border:2px solid ${borderColor}; border-radius:50%; width:36px; height:36px; display:flex; align-items:center; justify-content:center; font-size:17px; box-shadow:0 4px 14px rgba(3,7,18,0.42);">
             ${safeAvatar}
           </div>
-          <span style="margin-top:2px; background:#0A0C0B; color:${borderColor}; border:1px solid rgba(255,255,255,0.2); padding:1px 6px; border-radius:8px; font-size:10px; font-weight:800; white-space:nowrap;">
+          <span style="margin-top:2px; background:${badgeBg}; color:${labelColor}; border:1px solid rgba(148,163,184,0.3); padding:1px 6px; border-radius:8px; font-size:10px; font-weight:800; white-space:nowrap;">
             ${safeName}
           </span>
         </div>
@@ -1506,10 +1579,10 @@ export default function App() {
           <b style="color:${borderColor}; font-size:13px;">${safeAvatar} ${safeName}${
         p.role === 'host' ? ' (Host)' : ''
       }</b>
-          <p style="color:#E6E8E7; font-size:11px; margin-top:3px;">${statusLine}</p>
+          <p style="color:${popupBodyColor}; font-size:11px; margin-top:3px;">${statusLine}</p>
           ${
             safePulse
-              ? `<p style="color:#CCFF00; font-size:11px; font-weight:700; margin-top:3px;">⚡ ${safePulse}</p>`
+              ? `<p style="color:${popupPulseColor}; font-size:11px; font-weight:700; margin-top:3px;">⚡ ${safePulse}</p>`
               : ''
           }
         </div>
@@ -1539,7 +1612,7 @@ export default function App() {
         existingMarker.setPopupContent(popupHtml);
       }
     });
-  }, [liveParticipants, authUser, livePlanId, targetCoords]);
+  }, [liveParticipants, authUser, livePlanId, targetCoords, themeMode]);
 
   // Motor de Mira Fija Central (estilo Uber/InDrive) y toque para centrar
   useEffect(() => {
@@ -2067,7 +2140,7 @@ export default function App() {
         particleCount: 60,
         spread: 60,
         origin: { y: 0.7 },
-        colors: ['#CCFF00', '#B5E600', '#FFFFFF', '#161A18'],
+        colors: ['#BEF264', '#A9E34B', '#FFFFFF', '#131C2D'],
       });
       return;
     }
@@ -2105,7 +2178,7 @@ export default function App() {
         particleCount: 60,
         spread: 60,
         origin: { y: 0.7 },
-        colors: ['#CCFF00', '#B5E600', '#FFFFFF', '#161A18'],
+        colors: ['#BEF264', '#A9E34B', '#FFFFFF', '#131C2D'],
       });
       showToast('¡Conectado en vivo al plan! 🚀');
     } catch {
@@ -2403,7 +2476,10 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#030404] flex justify-center items-center overflow-hidden w-full select-none">
+    <div
+      className="min-h-screen flex justify-center items-center overflow-hidden w-full select-none"
+      style={{ backgroundColor: 'var(--outer-bg)' }}
+    >
       <div id="app">
         {/* ========================================
              VISTA 0: BIENVENIDA
@@ -2411,12 +2487,48 @@ export default function App() {
         <div id="view-welcome" className={`view ${currentView === 'view-welcome' ? 'active' : ''}`}>
           <div>
             <div className="welcome-hero-card">
-              <img
-                src="https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=800&q=80"
-                alt="Experiencia compartida"
-                className="welcome-hero-img"
-              />
+              {!welcomeImgFailed ? (
+                <img
+                  src={welcomeSocialMeetupImg}
+                  alt="Amigos compartiendo en mesa urbana al anochecer"
+                  className="welcome-hero-img"
+                  referrerPolicy="no-referrer"
+                  onError={() => setWelcomeImgFailed(true)}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    background: 'linear-gradient(135deg, #131E33 0%, #1D2D49 100%)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '10px',
+                    color: '#F8FAFC',
+                  }}
+                >
+                  <span style={{ fontSize: '3rem' }}>📍⚡</span>
+                  <span style={{ fontWeight: 800, fontSize: '1rem' }}>Planealo Aquí</span>
+                </div>
+              )}
               <div className="hero-gradient-overlay"></div>
+              <button
+                type="button"
+                className="icon-btn-dark"
+                onClick={toggleThemeMode}
+                title={themeMode === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                aria-label={themeMode === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                style={{
+                  position: 'absolute',
+                  top: '14px',
+                  right: '14px',
+                  zIndex: 2,
+                }}
+              >
+                {themeMode === 'dark' ? '☀️' : '🌙'}
+              </button>
             </div>
             <h1 className="welcome-title">Conecta sin ruido, vive el momento.</h1>
             <p className="welcome-subtitle">
@@ -2500,19 +2612,19 @@ export default function App() {
           <div className="map-overlay-top">
             <div className="top-row">
               <div className="brand-pill-dark">Planealo Aquí ⚡</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <button
                   type="button"
                   className="radar-btn-sim"
                   style={{
-                    background: 'rgba(22, 26, 24, 0.88)',
+                    background: 'var(--glass-bg)',
                     backdropFilter: 'blur(16px)',
                     padding: '9px 12px',
                     borderRadius: '24px',
                     border: authUser
-                      ? '1px solid rgba(204, 255, 0, 0.4)'
+                      ? '1px solid var(--accent-border)'
                       : '1px solid var(--card-border)',
-                    color: authUser ? '#CCFF00' : '#FFFFFF',
+                    color: authUser ? 'var(--accent-ink)' : 'var(--text-white)',
                   }}
                   onClick={() => (authUser ? handleSignOut() : handleGoogleLogin())}
                   disabled={authBusy}
@@ -2523,6 +2635,15 @@ export default function App() {
                     : authUser
                     ? `${userAvatar} ${resolvedAlias}`
                     : '🔐 Conectar'}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn-dark"
+                  onClick={toggleThemeMode}
+                  title={themeMode === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                  aria-label={themeMode === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                >
+                  {themeMode === 'dark' ? '☀️' : '🌙'}
                 </button>
                 <button className="icon-btn-dark" onClick={goToMemory} title="Recuerdos">
                   📸
@@ -2537,7 +2658,7 @@ export default function App() {
                   <span
                     style={{
                       fontSize: '0.74rem',
-                      color: 'var(--accent-neon)',
+                      color: 'var(--accent-ink)',
                       fontWeight: 800,
                       display: 'flex',
                       alignItems: 'center',
@@ -2546,7 +2667,7 @@ export default function App() {
                   >
                     <span
                       className="radar-pulse-dot"
-                      style={{ backgroundColor: '#CCFF00', boxShadow: '0 0 8px #CCFF00' }}
+                      style={{ backgroundColor: 'var(--accent-ink)', boxShadow: '0 0 8px var(--accent-neon)' }}
                     ></span>
                     BUSCA O DESLIZA EL MAPA
                   </span>
@@ -2656,7 +2777,7 @@ export default function App() {
                     style={{
                       fontSize: '0.72rem',
                       color: selectedPlaceLabel ? 'var(--text-white)' : 'var(--text-gray)',
-                      background: 'rgba(255,255,255,0.06)',
+                      background: 'var(--chip-bg)',
                       padding: '6px 9px',
                       borderRadius: '8px',
                       flex: 1,
@@ -2675,7 +2796,7 @@ export default function App() {
                     className="radar-btn-sim"
                     style={{
                       background: 'var(--accent-neon)',
-                      color: '#0A0C0B',
+                      color: 'var(--accent-on-neon)',
                       border: 'none',
                       padding: '6px 12px',
                       fontWeight: 800,
@@ -2705,7 +2826,7 @@ export default function App() {
                             style={{
                               fontSize: '0.68rem',
                               fontWeight: 900,
-                              color: 'var(--accent-emerald)',
+                              color: 'var(--accent-emerald-ink)',
                               letterSpacing: '0.06em',
                             }}
                           >
@@ -2728,7 +2849,7 @@ export default function App() {
                         style={{
                           fontSize: '0.78rem',
                           fontWeight: 700,
-                          color: '#d2ffe6',
+                          color: 'var(--accent-emerald-text)',
                         }}
                       >
                         🎁 {activeAllyVenue.rewardShort} · {challengeArrivedCount}/{allyRequiredCount} en zona
@@ -2739,7 +2860,7 @@ export default function App() {
                         <div className="pass-clock-box">
                           <span
                             className="radar-pulse-dot"
-                            style={{ backgroundColor: '#00E676', boxShadow: '0 0 8px #00E676' }}
+                            style={{ backgroundColor: 'var(--accent-emerald)', boxShadow: '0 0 8px var(--accent-emerald)' }}
                           />
                           <span>{liveClockText}</span>
                         </div>
@@ -2760,11 +2881,11 @@ export default function App() {
                           Canjear en Mesa
                         </button>
                       ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                           <span
                             style={{
                               fontSize: '0.72rem',
-                              color: '#d2ffe6',
+                              color: 'var(--accent-emerald-text)',
                               fontWeight: 700,
                               textAlign: 'center',
                             }}
@@ -2785,8 +2906,8 @@ export default function App() {
                               onClick={() => setConfirmingRedeem(false)}
                               style={{
                                 flex: 1,
-                                background: 'rgba(255,255,255,0.08)',
-                                border: '1px solid rgba(255,255,255,0.14)',
+                                background: 'var(--chip-bg)',
+                                border: '1px solid var(--card-border)',
                                 color: 'var(--text-white)',
                                 borderRadius: '12px',
                                 fontSize: '0.76rem',
@@ -2815,7 +2936,7 @@ export default function App() {
                             style={{
                               fontSize: '0.68rem',
                               fontWeight: 800,
-                              color: 'var(--accent-emerald)',
+                              color: 'var(--accent-emerald-ink)',
                               letterSpacing: '0.04em',
                             }}
                           >
@@ -2840,9 +2961,9 @@ export default function App() {
                             type="button"
                             onClick={openActivePlan}
                             style={{
-                              background: 'rgba(0,230,118,0.14)',
-                              border: '1px solid rgba(0,230,118,0.35)',
-                              color: 'var(--accent-emerald)',
+                              background: 'var(--accent-emerald-soft)',
+                              border: '1px solid var(--accent-emerald-border)',
+                              color: 'var(--accent-emerald-ink)',
                               borderRadius: '10px',
                               padding: '5px 9px',
                               fontSize: '0.72rem',
@@ -2884,7 +3005,7 @@ export default function App() {
                             fontVariantNumeric: 'tabular-nums',
                           }}
                         >
-                          <b style={{ color: 'var(--accent-emerald)' }}>
+                          <b style={{ color: 'var(--accent-emerald-ink)' }}>
                             {challengeArrivedCount} / {allyRequiredCount}
                           </b>{' '}
                           amigos dentro de la geocerca de 50m
@@ -2902,10 +3023,10 @@ export default function App() {
                       style={{
                         backgroundColor:
                           gpsStatus === 'denied' || gpsStatus === 'unavailable'
-                            ? '#ff6b6b'
+                            ? 'var(--danger-dot)'
                             : isInsideGeofence
-                            ? '#CCFF00'
-                            : '#8A9590',
+                            ? 'var(--accent-ink)'
+                            : 'var(--text-gray)',
                       }}
                     />
                     <div>
@@ -2914,10 +3035,10 @@ export default function App() {
                           fontWeight: 800,
                           color:
                             gpsStatus === 'denied' || gpsStatus === 'unavailable'
-                              ? '#ff8585'
+                              ? 'var(--danger-text)'
                               : isInsideGeofence
-                              ? '#CCFF00'
-                              : '#FFFFFF',
+                              ? 'var(--accent-ink)'
+                              : 'var(--text-white)',
                           display: 'block',
                           fontSize: '0.8rem',
                         }}
@@ -2967,7 +3088,7 @@ export default function App() {
                     <span
                       style={{
                         fontSize: '0.75rem',
-                        color: 'var(--accent-neon)',
+                        color: 'var(--accent-ink)',
                         fontWeight: 800,
                         display: 'block',
                       }}
@@ -2984,8 +3105,8 @@ export default function App() {
                   <span
                     style={{
                       fontSize: '0.82rem',
-                      background: 'rgba(204,255,0,0.15)',
-                      color: 'var(--accent-neon)',
+                      background: 'var(--accent-soft)',
+                      color: 'var(--accent-ink)',
                       padding: '4px 10px',
                       borderRadius: '12px',
                       fontWeight: 800,
@@ -3033,7 +3154,7 @@ export default function App() {
             >
               ← Cancelar
             </h3>
-            <span style={{ fontWeight: 800, color: 'var(--accent-neon)', fontSize: '0.82rem' }}>
+            <span style={{ fontWeight: 800, color: 'var(--accent-ink)', fontSize: '0.82rem' }}>
               Sala en Vivo
             </span>
           </div>
@@ -3130,8 +3251,8 @@ export default function App() {
                       width: '32px',
                       height: '32px',
                       borderRadius: '10px',
-                      background: 'rgba(204,255,0,0.12)',
-                      border: '1px solid rgba(204,255,0,0.35)',
+                      background: 'var(--accent-soft)',
+                      border: '1px solid var(--accent-border)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -3345,7 +3466,7 @@ export default function App() {
                             style={{
                               fontSize: '0.73rem',
                               fontWeight: 800,
-                              color: isSelected ? 'var(--accent-emerald)' : 'var(--text-gray)',
+                              color: isSelected ? 'var(--accent-emerald-ink)' : 'var(--text-gray)',
                               whiteSpace: 'nowrap',
                               fontVariantNumeric: 'tabular-nums',
                             }}
@@ -3368,14 +3489,14 @@ export default function App() {
               <div
                 className="card-dark"
                 style={{
-                  borderColor: 'rgba(255, 107, 107, 0.45)',
-                  background: 'rgba(255, 107, 107, 0.08)',
+                  borderColor: 'rgba(248, 113, 113, 0.45)',
+                  background: 'rgba(248, 113, 113, 0.08)',
                   padding: '9px 12px',
                   marginBottom: '8px',
                   textAlign: 'center',
                 }}
               >
-                <p style={{ color: '#ff9b9b', fontSize: '0.76rem', margin: 0 }}>
+                <p style={{ color: 'var(--danger-text)', fontSize: '0.76rem', margin: 0 }}>
                   {authError || roomError}
                 </p>
                 {authError && (
@@ -3388,7 +3509,7 @@ export default function App() {
                       marginTop: '6px',
                       fontSize: '0.74rem',
                       fontWeight: 800,
-                      color: 'var(--accent-neon)',
+                      color: 'var(--accent-ink)',
                       textDecoration: 'underline',
                     }}
                   >
@@ -3471,8 +3592,8 @@ export default function App() {
               style={{
                 padding: '10px 14px',
                 marginBottom: '12px',
-                borderColor: 'rgba(0, 230, 118, 0.35)',
-                background: 'rgba(0, 230, 118, 0.08)',
+                borderColor: 'var(--accent-emerald-border)',
+                background: 'var(--accent-emerald-soft)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -3480,14 +3601,14 @@ export default function App() {
               }}
             >
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#d2ffe6' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--accent-emerald-text)' }}>
                   🎁 {activeAllyVenue.rewardBadge}
                 </div>
                 <div
                   style={{
                     fontSize: '0.7rem',
                     fontWeight: 700,
-                    color: 'var(--accent-emerald)',
+                    color: 'var(--accent-emerald-ink)',
                     marginTop: '2px',
                     fontVariantNumeric: 'tabular-nums',
                   }}
@@ -3520,12 +3641,12 @@ export default function App() {
             <div
               className="card-dark"
               style={{
-                borderColor: 'rgba(255, 107, 107, 0.45)',
-                background: 'rgba(255, 107, 107, 0.08)',
+                borderColor: 'rgba(248, 113, 113, 0.45)',
+                background: 'rgba(248, 113, 113, 0.08)',
                 padding: '12px 16px',
               }}
             >
-              <p style={{ color: '#ff9b9b', fontSize: '0.82rem', margin: 0 }}>
+              <p style={{ color: 'var(--danger-text)', fontSize: '0.82rem', margin: 0 }}>
                 {authError || roomError}
               </p>
               {authError && (
@@ -3538,7 +3659,7 @@ export default function App() {
                     marginTop: '8px',
                     fontSize: '0.78rem',
                     fontWeight: 800,
-                    color: 'var(--accent-neon)',
+                    color: 'var(--accent-ink)',
                     textDecoration: 'underline',
                   }}
                 >
@@ -3551,7 +3672,7 @@ export default function App() {
           {/* Bloque de Compartir Enlace */}
           <div
             className="card-dark"
-            style={{ textAlign: 'center', border: '2px dashed var(--accent-neon)', padding: '16px' }}
+            style={{ textAlign: 'center', border: '2px dashed var(--accent-border)', padding: '16px' }}
           >
             <p style={{ fontSize: '0.8rem', color: 'var(--text-gray)', marginBottom: '6px' }}>
               Enlace en tiempo real para compartir
@@ -3559,7 +3680,7 @@ export default function App() {
             <h3
               id="invite-url-text"
               style={{
-                color: 'var(--accent-neon)',
+                color: 'var(--accent-ink)',
                 marginBottom: '12px',
                 fontSize: '0.92rem',
                 wordBreak: 'break-all',
@@ -3588,7 +3709,7 @@ export default function App() {
                   fontSize: '0.85rem',
                   textAlign: 'center',
                   cursor: 'pointer',
-                  background: 'var(--bg-dark)',
+                  background: 'var(--surface-subtle)',
                   fontWeight: 700,
                 }}
                 onClick={copyInviteLink}
@@ -3611,7 +3732,7 @@ export default function App() {
           {!authUser && (
             <div
               className="card-dark"
-              style={{ borderColor: 'rgba(204, 255, 0, 0.4)', padding: '16px' }}
+              style={{ borderColor: 'var(--accent-border)', padding: '16px' }}
             >
               <h4 style={{ fontSize: '0.95rem', marginBottom: '6px', color: 'var(--text-white)' }}>
                 Conéctate para entrar en vivo ⚡
@@ -3638,7 +3759,7 @@ export default function App() {
             livePlan?.status !== 'finished' && (
               <div
                 className="card-dark"
-                style={{ borderColor: 'rgba(204, 255, 0, 0.4)', padding: '16px' }}
+                style={{ borderColor: 'var(--accent-border)', padding: '16px' }}
               >
                 <h4
                   style={{ fontSize: '0.92rem', marginBottom: '8px', color: 'var(--text-white)' }}
@@ -3710,7 +3831,7 @@ export default function App() {
                   </div>
                 </div>
                 {(gpsStatus === 'denied' || gpsStatus === 'unavailable') && (
-                  <p style={{ fontSize: '0.74rem', color: '#ff9b9b', marginBottom: '8px' }}>
+                  <p style={{ fontSize: '0.74rem', color: 'var(--danger-text)', marginBottom: '8px' }}>
                     ⚠️{' '}
                     {gpsStatus === 'denied'
                       ? 'El navegador bloqueó tu ubicación GPS. Activa los permisos de Ubicación para registrar tu llegada.'
@@ -3770,7 +3891,7 @@ export default function App() {
                 En la sala ({liveParticipants.length})
               </h4>
               {liveParticipants.length > 0 && (
-                <span style={{ fontSize: '0.75rem', color: 'var(--accent-neon)', fontWeight: 700 }}>
+                <span style={{ fontSize: '0.75rem', color: 'var(--accent-ink)', fontWeight: 700 }}>
                   {arrivedCount} en el punto
                 </span>
               )}
@@ -3832,8 +3953,8 @@ export default function App() {
                           {p.role === 'host' && (
                             <span
                               style={{
-                                background: 'rgba(204,255,0,0.15)',
-                                color: 'var(--accent-neon)',
+                                background: 'var(--accent-soft)',
+                                color: 'var(--accent-ink)',
                                 padding: '2px 6px',
                                 borderRadius: '6px',
                                 fontSize: '0.68rem',
@@ -3863,8 +3984,8 @@ export default function App() {
                           color: !hasCoords
                             ? 'var(--text-gray)'
                             : arrived
-                            ? '#CCFF00'
-                            : '#ff9f68',
+                            ? 'var(--accent-ink)'
+                            : 'var(--warn-eta-text)',
                           textAlign: 'right',
                           whiteSpace: 'nowrap',
                         }}
@@ -3945,7 +4066,7 @@ export default function App() {
             >
               ← Volver al Mapa
             </h3>
-            <span style={{ fontWeight: 800, color: 'var(--accent-neon)' }}>
+            <span style={{ fontWeight: 800, color: 'var(--accent-ink)' }}>
               Recuerdo Colectivo 📸
             </span>
           </div>
@@ -4008,7 +4129,7 @@ export default function App() {
               {postalTitle}
             </h3>
             <p
-              style={{ fontSize: '0.8rem', color: 'var(--accent-neon)', fontWeight: 700 }}
+              style={{ fontSize: '0.8rem', color: 'var(--accent-ink)', fontWeight: 700 }}
               id="postal-tagline"
             >
               ✨ Vibe: {selectedVibeText}
@@ -4034,12 +4155,12 @@ export default function App() {
                     fontWeight: 700,
                     padding: '4px 9px',
                     borderRadius: '10px',
-                    background: 'rgba(255, 255, 255, 0.05)',
+                    background: 'var(--chip-bg)',
                     border:
                       att.role === 'Host'
-                        ? '1px solid rgba(204, 255, 0, 0.45)'
-                        : '1px solid rgba(255, 255, 255, 0.1)',
-                    color: att.role === 'Host' ? 'var(--accent-neon)' : 'var(--text-white)',
+                        ? '1px solid var(--accent-border)'
+                        : '1px solid var(--card-border)',
+                    color: att.role === 'Host' ? 'var(--accent-ink)' : 'var(--text-white)',
                   }}
                 >
                   {att.avatar} {att.name}

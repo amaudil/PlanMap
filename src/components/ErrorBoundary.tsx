@@ -29,18 +29,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#0A0C0B] text-white flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-[#161A18] border border-white/10 rounded-3xl p-6 text-center shadow-2xl">
+        <div className="min-h-screen bg-[#0B111E] text-[#F8FAFC] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-[#131C2D] border border-slate-400/20 rounded-3xl p-6 text-center shadow-2xl">
             <div className="text-3xl mb-3">⚡</div>
-            <h2 className="text-lg font-extrabold text-[#CCFF00] mb-2">
+            <h2 className="text-lg font-extrabold text-[#BEF264] mb-2">
               Sincronización Interrumpida
             </h2>
-            <p className="text-sm text-[#8A9590] mb-4 break-words">
+            <p className="text-sm text-[#94A3B8] mb-4 break-words">
               {this.state.errorMessage}
             </p>
             <button
               onClick={() => window.location.reload()}
-              className="w-full py-3 rounded-2xl bg-[#CCFF00] text-[#0A0C0B] font-extrabold text-sm cursor-pointer"
+              className="w-full py-3 rounded-2xl bg-[#BEF264] text-[#081018] font-extrabold text-sm cursor-pointer"
             >
               Recargar Sala
             </button>

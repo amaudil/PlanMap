@@ -79,57 +79,57 @@ export async function generateMemoryCanvas(input: RenderMemoryOptions | Postcard
     ],
   } = options;
 
-  // 1. Fondo Dark Pro con gradiente
+  // 1. Fondo Azul Noche Profundo con gradiente
   const bgGradient = ctx.createLinearGradient(0, 0, 1080, 1350);
-  bgGradient.addColorStop(0, '#121715');
-  bgGradient.addColorStop(0.5, '#0A0C0B');
-  bgGradient.addColorStop(1, '#050706');
+  bgGradient.addColorStop(0, '#131E33');
+  bgGradient.addColorStop(0.5, '#0B111E');
+  bgGradient.addColorStop(1, '#070B12');
   ctx.fillStyle = bgGradient;
   ctx.fillRect(0, 0, 1080, 1350);
 
   // Marco exterior
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
   ctx.lineWidth = 2;
   drawRoundedRect(ctx, 30, 30, 1020, 1290, 36);
   ctx.stroke();
 
-  // Borde fino de acento neón interior
-  ctx.strokeStyle = 'rgba(204, 255, 0, 0.2)';
+  // Borde fino de acento lima interior
+  ctx.strokeStyle = 'rgba(190, 242, 100, 0.24)';
   ctx.lineWidth = 1.5;
   drawRoundedRect(ctx, 42, 42, 996, 1266, 28);
   ctx.stroke();
 
   // 2. Encabezado de Marca
   // Pastilla de marca
-  ctx.fillStyle = '#161A18';
+  ctx.fillStyle = '#131C2D';
   drawRoundedRect(ctx, 70, 70, 320, 60, 30);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = '#F8FAFC';
   ctx.font = '800 24px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText('PLANEALO AQUÍ', 96, 108);
-  ctx.fillStyle = '#CCFF00';
+  ctx.fillStyle = '#BEF264';
   ctx.fillText('⚡', 290, 108);
 
   // Sello Postal Circular (Esquina Superior Derecha)
   ctx.save();
-  ctx.strokeStyle = '#CCFF00';
+  ctx.strokeStyle = '#BEF264';
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.arc(970, 100, 44, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(204, 255, 0, 0.4)';
+  ctx.strokeStyle = 'rgba(190, 242, 100, 0.42)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.arc(970, 100, 38, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.fillStyle = '#CCFF00';
+  ctx.fillStyle = '#BEF264';
   ctx.font = '800 11px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('PANAMÁ', 970, 95);
@@ -180,14 +180,14 @@ export async function generateMemoryCanvas(input: RenderMemoryOptions | Postcard
         // Degradado suave inferior en la imagen para contraste
         const imgOverlay = ctx.createLinearGradient(0, photoY + photoH - 120, 0, photoY + photoH);
         imgOverlay.addColorStop(0, 'transparent');
-        imgOverlay.addColorStop(1, 'rgba(10, 12, 11, 0.7)');
+        imgOverlay.addColorStop(1, 'rgba(11, 17, 30, 0.72)');
         ctx.fillStyle = imgOverlay;
         ctx.fillRect(photoX, photoY + photoH - 120, photoW, 120);
 
         ctx.restore();
 
         // Borde decorativo
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
         ctx.lineWidth = 2;
         drawRoundedRect(ctx, photoX, photoY, photoW, photoH, 28);
         ctx.stroke();
@@ -200,11 +200,11 @@ export async function generateMemoryCanvas(input: RenderMemoryOptions | Postcard
   }
 
   if (!imageDrawn) {
-    // Placeholder estético estilo polaroid dark
-    ctx.fillStyle = '#161A18';
+    // Placeholder estético estilo polaroid noche
+    ctx.fillStyle = '#131C2D';
     drawRoundedRect(ctx, photoX, photoY, photoW, photoH, 28);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -214,11 +214,11 @@ export async function generateMemoryCanvas(input: RenderMemoryOptions | Postcard
     const emoji = vibeText.split(' ')[0] || '📸';
     ctx.fillText(emoji, photoX + photoW / 2, photoY + photoH / 2 - 20);
 
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = '#F8FAFC';
     ctx.font = '800 24px "Plus Jakarta Sans", sans-serif';
     ctx.fillText('Recuerdo Colectivo en Vivo', photoX + photoW / 2, photoY + photoH / 2 + 50);
 
-    ctx.fillStyle = '#8A9590';
+    ctx.fillStyle = '#94A3B8';
     ctx.font = '500 16px "Plus Jakarta Sans", sans-serif';
     ctx.fillText('Foto tomada y confirmada en el punto de encuentro', photoX + photoW / 2, photoY + photoH / 2 + 80);
   }
@@ -226,14 +226,14 @@ export async function generateMemoryCanvas(input: RenderMemoryOptions | Postcard
   // 4. Etiqueta de Estilo
   const styleLabel =
     style === 'postal' ? '✉️ POSTAL PRO' : style === 'collage' ? '📸 COLLAGE COLECTIVO' : '🤪 VIBE / MEME';
-  ctx.fillStyle = 'rgba(204, 255, 0, 0.12)';
+  ctx.fillStyle = 'rgba(190, 242, 100, 0.14)';
   drawRoundedRect(ctx, photoX, 770, 220, 36, 18);
   ctx.fill();
-  ctx.strokeStyle = '#CCFF00';
+  ctx.strokeStyle = '#BEF264';
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  ctx.fillStyle = '#CCFF00';
+  ctx.fillStyle = '#BEF264';
   ctx.font = '800 13px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(styleLabel, photoX + 110, 794);
@@ -253,12 +253,12 @@ export async function generateMemoryCanvas(input: RenderMemoryOptions | Postcard
   ctx.fillText(displayTitle, photoX, 855);
 
   // 6. Metadata: Vibe + Ubicación + Fecha
-  ctx.fillStyle = '#8A9590';
+  ctx.fillStyle = '#94A3B8';
   ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
   ctx.fillText(`✨ ${vibeText}   ·   📍 ${location}   ·   📅 ${date}`, photoX, 895);
 
   // Línea divisoria elegante
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(photoX, 930);
@@ -266,26 +266,26 @@ export async function generateMemoryCanvas(input: RenderMemoryOptions | Postcard
   ctx.stroke();
 
   // 7. Tarjeta de Cita / Reflexión Filosófica
-  ctx.fillStyle = '#161A18';
+  ctx.fillStyle = '#131C2D';
   drawRoundedRect(ctx, photoX, 955, photoW, 145, 24);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
   // Texto de la reflexión
-  ctx.fillStyle = '#E6E8E7';
+  ctx.fillStyle = '#F1F5F9';
   ctx.font = 'italic 600 22px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(quote, photoX + photoW / 2, 1020);
 
   // Firma obligatoria @amabo
-  ctx.fillStyle = '#CCFF00';
+  ctx.fillStyle = '#BEF264';
   ctx.font = '800 16px "Plus Jakarta Sans", sans-serif';
   ctx.fillText('— @amabo', photoX + photoW / 2, 1060);
 
   // 8. Participantes Confirmados
-  ctx.fillStyle = '#8A9590';
+  ctx.fillStyle = '#94A3B8';
   ctx.font = '700 15px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText('PARTICIPANTES EN EL PUNTO:', photoX, 1140);
@@ -298,21 +298,21 @@ export async function generateMemoryCanvas(input: RenderMemoryOptions | Postcard
     const textWidth = ctx.measureText(text).width;
     const badgeW = textWidth + 30;
 
-    ctx.fillStyle = '#161A18';
+    ctx.fillStyle = '#131C2D';
     drawRoundedRect(ctx, currentBadgeX, badgeY, badgeW, 40, 20);
     ctx.fill();
-    ctx.strokeStyle = att.role === 'Host' ? '#CCFF00' : 'rgba(255, 255, 255, 0.12)';
+    ctx.strokeStyle = att.role === 'Host' ? '#BEF264' : 'rgba(148, 163, 184, 0.2)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = att.role === 'Host' ? '#CCFF00' : '#FFFFFF';
+    ctx.fillStyle = att.role === 'Host' ? '#BEF264' : '#F8FAFC';
     ctx.fillText(text, currentBadgeX + 15, badgeY + 26);
 
     currentBadgeX += badgeW + 14;
   });
 
   // 9. Pie de Imprenta
-  ctx.fillStyle = '#5A635E';
+  ctx.fillStyle = '#64748B';
   ctx.font = '600 15px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('Experiencia coordinada en vivo con Planealo Aquí ⚡ · planealo-aqui.netlify.app', 1080 / 2, 1275);
