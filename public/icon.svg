@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
-    <!-- Soft studio bloom behind the monolithic pin -->
+    <!-- Soft outer glow around the monolithic pin -->
     <filter id="pinBloom" x="-30%" y="-30%" width="160%" height="160%">
       <feGaussianBlur stdDeviation="16" result="blur" />
       <feMerge>
@@ -9,32 +9,32 @@
       </feMerge>
     </filter>
 
-    <!-- Full-bleed obsidian-carbon backdrop -->
-    <radialGradient id="obsidianBg" cx="50%" cy="42%" r="65%">
-      <stop offset="0%" stop-color="#16212A" />
-      <stop offset="58%" stop-color="#0C1117" />
-      <stop offset="100%" stop-color="#080B0F" />
+    <!-- Full-bleed Deep Midnight Night-Blue backdrop ("Azul Noche Profundo") -->
+    <radialGradient id="midnightBg" cx="50%" cy="40%" r="68%">
+      <stop offset="0%" stop-color="#1D2E52" />
+      <stop offset="56%" stop-color="#111C33" />
+      <stop offset="100%" stop-color="#09101E" />
     </radialGradient>
 
-    <!-- Atmospheric lime geofence glow behind hero mark -->
-    <radialGradient id="limeAura" cx="50%" cy="43%" r="46%">
-      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.22" />
-      <stop offset="55%" stop-color="#BEF264" stop-opacity="0.06" />
-      <stop offset="100%" stop-color="#080B0F" stop-opacity="0" />
+    <!-- Atmospheric lime-emerald geofence glow behind hero mark -->
+    <radialGradient id="limeAura" cx="50%" cy="42%" r="46%">
+      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.20" />
+      <stop offset="52%" stop-color="#00E676" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#09101E" stop-opacity="0" />
     </radialGradient>
 
     <!-- Vivid sculptural electric lime gradient -->
-    <linearGradient id="kineticLime" x1="175" y1="95" x2="340" y2="410" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E2FF6E" />
+    <linearGradient id="kineticLime" x1="170" y1="90" x2="345" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E4FF75" />
       <stop offset="48%" stop-color="#BEF264" />
-      <stop offset="100%" stop-color="#96E01A" />
+      <stop offset="100%" stop-color="#8CE016" />
     </linearGradient>
 
-    <!-- Negative-space lightning bolt cutout inside pin -->
+    <!-- Crisp negative-space lightning bolt cutout inside pin -->
     <mask id="boltCutoutMask">
       <rect width="512" height="512" fill="white" />
       <polygon
-        points="272,134 212,216 252,216 238,282 300,198 260,198"
+        points="273,130 209,216 251,216 236,284 303,196 260,196"
         fill="black"
         stroke="black"
         stroke-width="4"
@@ -43,29 +43,30 @@
     </mask>
   </defs>
 
-  <!-- Full-bleed edge-to-edge canvas (OS provides the native squircle/circle mask) -->
-  <rect width="512" height="512" fill="url(#obsidianBg)" />
-  <circle cx="256" cy="224" r="236" fill="url(#limeAura)" />
+  <!-- Full-bleed edge-to-edge midnight navy canvas (OS provides the native squircle/circle mask) -->
+  <rect width="512" height="512" fill="url(#midnightBg)" />
+  <circle cx="256" cy="216" r="236" fill="url(#limeAura)" />
 
   <!-- Subtle full-scale geofence radar rings -->
-  <circle cx="256" cy="212" r="158" stroke="#BEF264" stroke-opacity="0.16" stroke-width="2.5" />
-  <circle cx="256" cy="212" r="212" stroke="#BEF264" stroke-opacity="0.09" stroke-width="2" />
+  <circle cx="256" cy="206" r="158" stroke="#BEF264" stroke-opacity="0.20" stroke-width="2.5" />
+  <circle cx="256" cy="206" r="212" stroke="#BEF264" stroke-opacity="0.10" stroke-width="2" />
 
   <!-- Kinetic upper-right live signal arc -->
   <path
-    d="M322 72 A154 154 0 0 1 402 162"
+    d="M324 68 A154 154 0 0 1 404 160"
     stroke="#BEF264"
-    stroke-opacity="0.52"
-    stroke-width="6"
+    stroke-opacity="0.62"
+    stroke-width="6.5"
     stroke-linecap="round"
   />
 
-  <!-- Hero Monolithic Pin with Bold Negative-Space Bolt -->
-  <g filter="url(#pinBloom)">
-    <path
-      d="M158.96 265.82 A114 114 0 1 1 353.04 265.82 L262.81 412.20 A8 8 0 0 1 249.19 412.20 Z"
-      fill="url(#kineticLime)"
-      mask="url(#boltCutoutMask)"
-    />
+  <!-- Hero Monolithic Pin with Crisp Negative-Space Bolt (masked cleanly on outer group) -->
+  <g mask="url(#boltCutoutMask)">
+    <g filter="url(#pinBloom)">
+      <path
+        d="M157.26 266.76 A116 116 0 1 1 354.74 266.76 L262.90 414.20 A8 8 0 0 1 249.10 414.20 Z"
+        fill="url(#kineticLime)"
+      />
+    </g>
   </g>
 </svg>
