@@ -1,9 +1,11 @@
-const CACHE_NAME = 'planealo-aqui-v2';
+const CACHE_NAME = 'planealo-aqui-v3';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
   '/manifest.json',
   '/favicon.svg',
+  '/favicon-32x32.png',
+  '/favicon.ico',
   '/icon.svg',
   '/icon-192.png',
   '/icon-512.png',

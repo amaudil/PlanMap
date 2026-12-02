@@ -1,57 +1,94 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
-    <radialGradient id="radarBgGlow" cx="50%" cy="48%" r="45%">
-      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.16" />
-      <stop offset="65%" stop-color="#131B24" stop-opacity="0.45" />
+    <filter id="borderGlow" x="-15%" y="-15%" width="130%" height="130%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <filter id="neonGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="10" result="blur1" />
+      <feGaussianBlur stdDeviation="4" result="blur2" />
+      <feMerge>
+        <feMergeNode in="blur1" />
+        <feMergeNode in="blur2" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <radialGradient id="ambientGlow" cx="50%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.14" />
+      <stop offset="60%" stop-color="#BEF264" stop-opacity="0.04" />
       <stop offset="100%" stop-color="#0B0F14" stop-opacity="0" />
     </radialGradient>
-    <linearGradient id="pinLime" x1="180" y1="130" x2="330" y2="365" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#D9F99D" />
-      <stop offset="50%" stop-color="#BEF264" />
-      <stop offset="100%" stop-color="#A3E635" />
+
+    <linearGradient id="sonarSweepGrad" x1="256" y1="68" x2="424" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BEF264" stop-opacity="0" />
+      <stop offset="45%" stop-color="#BEF264" stop-opacity="0.09" />
+      <stop offset="100%" stop-color="#BEF264" stop-opacity="0.24" />
     </linearGradient>
+
+    <clipPath id="radarClip">
+      <circle cx="256" cy="236" r="168" />
+    </clipPath>
+
+    <!-- Mask for geometric hollow pin + top diagonal cut + bottom tip cut -->
+    <mask id="pinCutMask">
+      <rect width="512" height="512" fill="white" />
+      <!-- Concentric inner teardrop hollow (circular center + clean tapered base) -->
+      <path
+        d="M212.01 249.73 A52 52 0 1 1 299.99 249.73 L259.38 314.13 A4 4 0 0 1 252.62 314.13 Z"
+        fill="black"
+      />
+      <!-- Clean diagonal cut across upper-right arc -->
+      <rect x="275.5" y="85" width="17" height="130" transform="rotate(32 284 150)" fill="black" />
+      <!-- Clean vertical-tip cut opening the bottom point -->
+      <rect x="248" y="302" width="16" height="80" fill="black" />
+    </mask>
   </defs>
 
-  <!-- Full-bleed dark adaptive background (#0B0F14) -->
+  <!-- Full-bleed #0B0F14 canvas for adaptive maskable safety -->
   <rect width="512" height="512" fill="#0B0F14" />
 
-  <!-- Subtle atmospheric radar glow inside safe zone -->
-  <circle cx="256" cy="256" r="196" fill="url(#radarBgGlow)" />
-
-  <!-- Outer subtle radar / geofence ring (dashed, safely inside 80% maskable zone) -->
-  <circle
-    cx="256"
-    cy="256"
-    r="164"
-    stroke="#BEF264"
-    stroke-opacity="0.34"
-    stroke-width="6"
-    stroke-dasharray="16 14"
-    stroke-linecap="round"
-  />
-
-  <!-- Inner geofence perimeter ring -->
-  <circle
-    cx="256"
-    cy="256"
-    r="128"
-    stroke="#BEF264"
-    stroke-opacity="0.22"
-    stroke-width="3"
-  />
-
-  <!-- Geometric location pin (#BEF264) -->
-  <path
-    d="M190.20 255.89 A78 78 0 1 1 321.80 255.89 L260.64 351.95 A5.5 5.5 0 0 1 251.36 351.95 Z"
-    fill="url(#pinLime)"
-  />
-
-  <!-- Integrated geometric lightning bolt (⚡) cutout in #0B0F14 -->
-  <polygon
-    points="266,166 225,220 253,220 244,264 287,208 259,208"
+  <!-- Squircle frame with thin neon lime border and subtle glow -->
+  <rect
+    x="18"
+    y="18"
+    width="476"
+    height="476"
+    rx="108"
     fill="#0B0F14"
-    stroke="#0B0F14"
-    stroke-width="4"
-    stroke-linejoin="round"
+    stroke="#BEF264"
+    stroke-opacity="0.72"
+    stroke-width="3.5"
+    filter="url(#borderGlow)"
   />
+
+  <!-- Ambient center glow -->
+  <circle cx="256" cy="236" r="204" fill="url(#ambientGlow)" />
+
+  <!-- Upper-right sonar conic sweep -->
+  <g clip-path="url(#radarClip)">
+    <path d="M256 236 L242 68 A168 168 0 0 1 421 207 Z" fill="url(#sonarSweepGrad)" />
+    <line x1="256" y1="236" x2="421" y2="207" stroke="#BEF264" stroke-opacity="0.28" stroke-width="2" />
+  </g>
+
+  <!-- Three subtle concentric radar rings (15% - 25% opacity) -->
+  <circle cx="256" cy="236" r="88" stroke="#BEF264" stroke-opacity="0.25" stroke-width="2" />
+  <circle cx="256" cy="236" r="128" stroke="#BEF264" stroke-opacity="0.20" stroke-width="2" />
+  <circle cx="256" cy="236" r="168" stroke="#BEF264" stroke-opacity="0.15" stroke-width="2" />
+
+  <!-- Central Neon Pin + Sharp Lightning Bolt -->
+  <g filter="url(#neonGlow)">
+    <path
+      d="M186.76 265.93 A82 82 0 1 1 325.24 265.93 L261.91 365.75 A7 7 0 0 1 250.09 365.75 Z"
+      fill="#BEF264"
+      mask="url(#pinCutMask)"
+    />
+    <polygon
+      points="265,180 232,226 254,226 247,264 280,218 258,218"
+      fill="#BEF264"
+    />
+  </g>
 </svg>
