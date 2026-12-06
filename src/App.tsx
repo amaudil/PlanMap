@@ -2509,7 +2509,13 @@ export default function App() {
                     color: '#F8FAFC',
                   }}
                 >
-                  <span style={{ fontSize: '3rem' }}>📍⚡</span>
+                  <img
+                    src="/icon.svg"
+                    alt="Planealo Aquí"
+                    width={72}
+                    height={72}
+                    className="rounded-2xl shadow-lg"
+                  />
                   <span style={{ fontWeight: 800, fontSize: '1rem' }}>Planealo Aquí</span>
                 </div>
               )}
@@ -2611,7 +2617,16 @@ export default function App() {
 
           <div className="map-overlay-top">
             <div className="top-row">
-              <div className="brand-pill-dark">Planealo Aquí ⚡</div>
+              <div className="brand-pill-dark">
+                <img
+                  src="/icon.svg"
+                  alt="Planealo Aquí"
+                  width={28}
+                  height={28}
+                  className="w-7 h-7 rounded-full object-cover shrink-0 border border-[#00E676]/35"
+                />
+                <span>Planealo Aquí</span>
+              </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <button
                   type="button"

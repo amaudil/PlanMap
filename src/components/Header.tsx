@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Volume2, VolumeX, Maximize2, Minimize2, Flame } from 'lucide-react';
+import { Volume2, VolumeX, Maximize2, Minimize2 } from 'lucide-react';
 import { soundManager } from '../utils/audio';
 
 interface HeaderProps {
@@ -34,12 +34,16 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="flex items-center justify-between pb-3 select-none">
       <div className="flex items-center gap-2.5">
-        <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#E07A5F] to-[#F4A261] flex items-center justify-center text-white shadow-md shadow-[#E07A5F]/20">
-          <Flame className="w-5 h-5 animate-pulse" />
-        </div>
+        <img
+          src="/icon.svg"
+          alt="Planealo Aquí"
+          width={40}
+          height={40}
+          className="w-10 h-10 rounded-2xl shadow-md object-cover shrink-0 border border-[#00E676]/30"
+        />
         <div>
           <div className="flex items-center gap-1.5">
-            <h1 className="text-xl font-bold tracking-tight text-[#3D405B]">PlanMap</h1>
+            <h1 className="text-xl font-bold tracking-tight text-[#3D405B]">Planealo Aquí</h1>
             <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded-full bg-[#81B29A]/15 text-[#588B74]">
               Vivo
             </span>

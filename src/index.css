@@ -384,7 +384,7 @@ body {
 .brand-pill-dark {
   background: var(--glass-bg);
   backdrop-filter: blur(16px);
-  padding: 10px 16px;
+  padding: 6px 14px 6px 7px;
   border-radius: 30px;
   font-weight: 800;
   font-size: 0.96rem;
@@ -392,6 +392,9 @@ body {
   border: 1px solid var(--card-border);
   box-shadow: var(--shadow-overlay);
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .icon-btn-dark {

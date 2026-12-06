@@ -1,69 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <!-- Soft outer glow behind the monolithic P mark -->
-    <filter id="markBloom" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="16" result="blur" />
+    <radialGradient id="bgRadial" cx="52%" cy="46%" r="60%">
+      <stop offset="0%" stop-color="#0D221B" />
+      <stop offset="55%" stop-color="#081218" />
+      <stop offset="100%" stop-color="#050A0E" />
+    </radialGradient>
+
+    <linearGradient id="pNeonGrad" x1="20%" y1="15%" x2="80%" y2="85%">
+      <stop offset="0%" stop-color="#B9F6CA" />
+      <stop offset="30%" stop-color="#69F0AE" />
+      <stop offset="70%" stop-color="#00E676" />
+      <stop offset="100%" stop-color="#00C853" />
+    </linearGradient>
+
+    <filter id="neonHalo" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="12" result="blur" />
       <feMerge>
         <feMergeNode in="blur" />
         <feMergeNode in="SourceGraphic" />
       </feMerge>
     </filter>
-
-    <!-- Full-bleed Deep Midnight Night-Blue backdrop -->
-    <radialGradient id="midnightBg" cx="50%" cy="42%" r="68%">
-      <stop offset="0%" stop-color="#1D2E52" />
-      <stop offset="56%" stop-color="#111C33" />
-      <stop offset="100%" stop-color="#09101E" />
-    </radialGradient>
-
-    <!-- Atmospheric lime-mint aura behind the monogram -->
-    <radialGradient id="socialAura" cx="50%" cy="44%" r="48%">
-      <stop offset="0%" stop-color="#BEF264" stop-opacity="0.18" />
-      <stop offset="54%" stop-color="#34D399" stop-opacity="0.07" />
-      <stop offset="100%" stop-color="#09101E" stop-opacity="0" />
-    </radialGradient>
-
-    <!-- Sculptural social lime-to-mint gradient -->
-    <linearGradient id="socialMarkGrad" x1="154" y1="108" x2="356" y2="404" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E4FF75" />
-      <stop offset="52%" stop-color="#BEF264" />
-      <stop offset="100%" stop-color="#34D399" />
-    </linearGradient>
-
-    <!-- Crisp D-shaped counter mask for the geometric P -->
-    <mask id="pCounterMask">
-      <rect width="512" height="512" fill="white" />
-      <path d="M210 164 H262 A48 48 0 0 1 262 260 H210 Z" fill="black" />
-    </mask>
   </defs>
 
-  <!-- Full-bleed midnight navy canvas (OS applies native squircle/circle mask) -->
-  <rect width="512" height="512" fill="url(#midnightBg)" />
-  <circle cx="256" cy="224" r="240" fill="url(#socialAura)" />
+  <rect width="512" height="512" fill="url(#bgRadial)" />
 
-  <!-- Subtle geofence orbit rings centered on the meeting point inside the P -->
-  <circle cx="260" cy="212" r="154" stroke="#BEF264" stroke-opacity="0.18" stroke-width="2.5" />
-  <circle cx="260" cy="212" r="210" stroke="#34D399" stroke-opacity="0.10" stroke-width="2" />
+  <circle cx="272" cy="236" r="168" fill="none" stroke="#00E676" stroke-width="1.5" stroke-opacity="0.16" />
+  <circle cx="272" cy="236" r="136" fill="none" stroke="#00E676" stroke-width="3" stroke-opacity="0.55" />
 
-  <!-- Active upper-right geofence arc -->
-  <path
-    d="M327 73 A154 154 0 0 1 408 170"
-    stroke="#BEF264"
-    stroke-opacity="0.62"
-    stroke-width="6.5"
-    stroke-linecap="round"
-  />
+  <path d="M 358 130 A 136 136 0 0 1 407 252" fill="none" stroke="#AEEA00" stroke-width="6.5" stroke-linecap="round" filter="url(#neonHalo)" />
 
-  <!-- Sculptural "P" Monogram (56px uniform stroke weight, smooth capsule stem) -->
-  <g mask="url(#pCounterMask)">
-    <g filter="url(#markBloom)">
-      <path
-        d="M182 108 H262 A104 104 0 0 1 262 316 H210 V376 A28 28 0 0 1 154 376 V136 A28 28 0 0 1 182 108 Z"
-        fill="url(#socialMarkGrad)"
-      />
-    </g>
+  <g filter="url(#neonHalo)">
+    <path d="M 196 154
+         L 274 154
+         C 326 154, 362 188, 362 236
+         C 362 284, 326 318, 274 318
+         L 242 318
+         L 242 362
+         L 219 384
+         L 196 362 Z" fill="url(#pNeonGrad)" />
+
+    <circle cx="272" cy="236" r="44" fill="#071115" />
+
+    <circle cx="272" cy="236" r="14" fill="#FFFFFF" />
   </g>
-
-  <!-- Warm pearl-white "Aquí" meeting point dot centered inside the P bowl -->
-  <circle cx="260" cy="212" r="19" fill="#FFFFFF" />
 </svg>
