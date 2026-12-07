@@ -2623,7 +2623,7 @@ export default function App() {
                   alt="Planealo Aquí"
                   width={28}
                   height={28}
-                  className="w-7 h-7 rounded-full object-cover shrink-0 border border-[#00E676]/35"
+                  className="w-7 h-7 rounded-full object-cover shrink-0 border border-[#2BC48C]/40"
                 />
                 <span>Planealo Aquí</span>
               </div>

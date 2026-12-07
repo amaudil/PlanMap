@@ -39,7 +39,7 @@ export const Header: React.FC<HeaderProps> = ({
           alt="Planealo Aquí"
           width={40}
           height={40}
-          className="w-10 h-10 rounded-2xl shadow-md object-cover shrink-0 border border-[#00E676]/30"
+          className="w-10 h-10 rounded-2xl shadow-md object-cover shrink-0 border border-[#2BC48C]/35"
         />
         <div>
           <div className="flex items-center gap-1.5">

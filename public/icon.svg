@@ -1,46 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="512" height="512">
   <defs>
-    <radialGradient id="bgRadial" cx="52%" cy="46%" r="60%">
-      <stop offset="0%" stop-color="#0D221B" />
-      <stop offset="55%" stop-color="#081218" />
-      <stop offset="100%" stop-color="#050A0E" />
-    </radialGradient>
-
-    <linearGradient id="pNeonGrad" x1="20%" y1="15%" x2="80%" y2="85%">
-      <stop offset="0%" stop-color="#B9F6CA" />
-      <stop offset="30%" stop-color="#69F0AE" />
-      <stop offset="70%" stop-color="#00E676" />
-      <stop offset="100%" stop-color="#00C853" />
+    <linearGradient id="foldShadowGrad" x1="141" y1="276" x2="206" y2="262" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E8E65" />
+      <stop offset="48%" stop-color="#25AC7B" />
+      <stop offset="100%" stop-color="#2BC48C" />
     </linearGradient>
-
-    <filter id="neonHalo" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="12" result="blur" />
-      <feMerge>
-        <feMergeNode in="blur" />
-        <feMergeNode in="SourceGraphic" />
-      </feMerge>
-    </filter>
   </defs>
 
-  <rect width="512" height="512" fill="url(#bgRadial)" />
+  <rect width="400" height="400" fill="#000000" />
 
-  <circle cx="272" cy="236" r="168" fill="none" stroke="#00E676" stroke-width="1.5" stroke-opacity="0.16" />
-  <circle cx="272" cy="236" r="136" fill="none" stroke="#00E676" stroke-width="3" stroke-opacity="0.55" />
+  <!-- Diagonal folded ribbon tucked behind the vertical stem -->
+  <path
+    d="M 123.5 306 L 136 270 Q 166 245 186 243 L 214 243 L 214 280 Q 190 280 177 288 L 136 320 Z"
+    fill="url(#foldShadowGrad)"
+  />
 
-  <path d="M 358 130 A 136 136 0 0 1 407 252" fill="none" stroke="#AEEA00" stroke-width="6.5" stroke-linecap="round" filter="url(#neonHalo)" />
-
-  <g filter="url(#neonHalo)">
-    <path d="M 196 154
-         L 274 154
-         C 326 154, 362 188, 362 236
-         C 362 284, 326 318, 274 318
-         L 242 318
-         L 242 362
-         L 219 384
-         L 196 362 Z" fill="url(#pNeonGrad)" />
-
-    <circle cx="272" cy="236" r="44" fill="#071115" />
-
-    <circle cx="272" cy="236" r="14" fill="#FFFFFF" />
-  </g>
+  <!-- Foreground emerald-mint P ribbon with rounded bottom stem -->
+  <path
+    d="M 105 306
+       L 105 163
+       A 72 72 0 0 1 177 91
+       L 223 91
+       A 72 72 0 0 1 295 163
+       L 295 204
+       A 76 76 0 0 1 219 280
+       L 185 280
+       L 185 243
+       L 219 243
+       A 39 39 0 0 0 258 204
+       L 258 163
+       A 35 35 0 0 0 223 128
+       L 177 128
+       A 35 35 0 0 0 142 163
+       L 142 306
+       A 18.5 18.5 0 0 1 105 306 Z"
+    fill="#2BC48C"
+  />
 </svg>
